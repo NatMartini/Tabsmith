@@ -1,10 +1,10 @@
 {
   "bundle_format": 1,
-  "bundle_id": "b-127f3caa65d9a6de",
+  "bundle_id": "b-e594a48181bfc9c3",
   "name": "xgboost-binary",
-  "created_at": "2026-11-07T01:53:06Z",
+  "created_at": "2026-11-09T00:19:42Z",
   "recipe": "tabular-binary@0.1",
-  "tabsmith_version": "0.4.0",
+  "tabsmith_version": "0.5.0",
   "provenance": {
     "run_id": "import",
     "candidate": "xgboost",
@@ -14,7 +14,7 @@
     "config_hash": "a08b292fe32da48a61b7cc73d8d81dfcd36beeb33ca018f42ee455852ebf603a"
   },
   "runtime": {
-    "min_runtime_version": "0.4.0",
+    "min_runtime_version": "0.5.0",
     "transform_version": "tabsmith.std-tabular.v2",
     "model_format": "tabsmith.trees.v1",
     "devices": [

@@ -69,7 +69,7 @@ predict_app_has_no_burn_or_polars() {
 
 rustdoc_libraries() {
   RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked -p tabsmith-contracts -p tabsmith-embedded \
-    -p tabsmith-macros -p tabsmith-runtime -p tabsmith-workflow
+    -p tabsmith-macros -p tabsmith-runtime -p tabsmith-workflow -p tabsmith --features tabsmith/runtime
 }
 
 msrv() {
@@ -80,7 +80,7 @@ msrv() {
   rustup toolchain install "$workspace" "$runtime" --profile minimal --no-self-update || return 1
   cargo "+$workspace" check --workspace --all-targets --locked || return 1
   cargo "+$runtime" check -p tabsmith-contracts -p tabsmith-embedded -p tabsmith-macros -p tabsmith-runtime \
-    --all-targets --locked || return 1
+    -p tabsmith --features tabsmith/runtime --all-targets --locked || return 1
   cargo "+$runtime" check --manifest-path examples/predict-app/Cargo.toml --all-targets --locked
 }
 

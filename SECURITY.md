@@ -8,7 +8,7 @@ Tabsmith is pre-1.0. Security fixes are made on the latest release only.
 
 | Version | Supported |
 |---|---|
-| 0.4.x (latest) | yes |
+| 0.5.x (latest) | yes |
 | older | no |
 
 ## Reporting a vulnerability
@@ -78,17 +78,17 @@ to shell steps through environment variables, not as script text.
 **Dependencies.** CI runs `cargo audit` on every `Cargo.lock` of the repository. The
 lockfiles of applications that load bundles (`examples/predict-app`,
 `examples/wasm-predict`, `examples/embedded-predict`) have no open RustSec advisory.
-The `tabsmith` tool depends on Polars 0.55 (its latest release), which reads
-zstd-compressed Parquet pages and `.zst` CSV files with zstd 0.13. Two advisories
+The `tabsmith` command (`tabsmith-cli`) depends on Polars 0.55 (its latest release), which
+reads zstd-compressed Parquet pages and `.zst` CSV files with zstd 0.13. Two advisories
 against that version apply in principle: RUSTSEC-2026-0391, where data of an
 abandoned stream leaks into the next one on a reused context, and RUSTSEC-2026-0403,
 where uninitialised memory is exposed when streaming decompression of a legacy frame
 fails. Until Polars moves to zstd 0.14, do not train or predict on Parquet or `.zst`
 files from untrusted sources with `tabsmith`. The same upgrade will clear the
-unsoundness warnings that cargo-audit reports for zstd-safe 7.3. `tabsmith-runtime`
-does not use Polars and is not affected. `.cargo/audit.toml` lists these exceptions with their reasons,
-and the other flagged crates (`zip` 0.6, `quick-xml` 0.39), which appear in
-`Cargo.lock` but are never built.
+unsoundness warnings that cargo-audit reports for zstd-safe 7.3. `tabsmith-runtime` and
+the `tabsmith` crate do not use Polars and are not affected. `.cargo/audit.toml` lists
+these exceptions with their reasons, and the other flagged crates (`zip` 0.6, `quick-xml`
+0.39), which appear in `Cargo.lock` but are never built.
 
 **`tabsmith serve`.** The HTTP server has no authentication, no TLS and no request
 timeouts: a client that sends a request body slowly keeps one of the worker
@@ -110,7 +110,7 @@ release; you can always build from source with `cargo install tabsmith-cli --loc
 
 ### 支持的版本
 
-Tabsmith 尚未到 1.0，只在最新版本上修复安全问题（目前为 0.4.x）。
+Tabsmith 尚未到 1.0，只在最新版本上修复安全问题（目前为 0.5.x）。
 
 ### 报告漏洞
 
@@ -147,11 +147,11 @@ Tabsmith 尚未到 1.0，只在最新版本上修复安全问题（目前为 0.4
 **持续集成。** 工作流把每个 GitHub Action 固定到具体的提交（版本号写在注释里，由 Dependabot 更新），除上传发布版本的那一步外只用只读令牌，从仓库读出的值通过环境变量传给 shell 步骤，而不是拼进脚本文本。
 
 **依赖。** CI 会对仓库里每个 `Cargo.lock` 运行 `cargo audit`。加载模型包的应用所用的锁文件（`examples/predict-app`、
-`examples/wasm-predict`、`examples/embedded-predict`）没有未解决的 RustSec 公告。`tabsmith` 工具依赖 Polars 0.55（目前的最新版），
+`examples/wasm-predict`、`examples/embedded-predict`）没有未解决的 RustSec 公告。`tabsmith` 命令（`tabsmith-cli`）依赖 Polars 0.55（目前的最新版），
 它用 zstd 0.13 读取 zstd 压缩的 Parquet 数据页和 `.zst` CSV 文件。针对这个版本有两条公告原则上适用：RUSTSEC-2026-0391
 （复用解压上下文时，被放弃的流的数据会泄漏到下一个流）和 RUSTSEC-2026-0403（旧格式帧流式解压失败时暴露未初始化内存）。
 在 Polars 升级到 zstd 0.14 之前，请不要用 `tabsmith` 在来源不可信的 Parquet 或 `.zst` 文件上训练或预测；同一次升级也会消除
-cargo-audit 对 zstd-safe 7.3 报告的“不健全”警告。`tabsmith-runtime` 不使用 Polars，不受影响。`.cargo/audit.toml` 列出了这些例外及其理由，以及另外几个被标记的库（`zip` 0.6、`quick-xml` 0.39）：
+cargo-audit 对 zstd-safe 7.3 报告的“不健全”警告。`tabsmith-runtime` 和 `tabsmith` crate 都不使用 Polars，不受影响。`.cargo/audit.toml` 列出了这些例外及其理由，以及另外几个被标记的库（`zip` 0.6、`quick-xml` 0.39）：
 它们出现在 `Cargo.lock` 中，但从不会被编译。
 
 **`tabsmith serve`。** HTTP 服务没有身份认证、没有 TLS，也没有请求超时：慢速发送请求体的客户端会一直占着一个工作线程（默认 4 个），

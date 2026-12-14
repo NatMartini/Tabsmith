@@ -61,8 +61,12 @@
 //! }
 //! ```
 //!
-//! So predictions are identical to the runtime's, and the same on every platform. The
-//! crate that invokes `model!` must depend on `tabsmith-embedded`.
+//! So predictions are identical to the runtime's, and the same on every platform.
+//!
+//! **Dependencies.** The crate that invokes `tabsmith_macros::model!` must also depend on
+//! `tabsmith-embedded`, whose kernels the generated code calls. The `tabsmith` crate offers
+//! the same macro, with the same syntax and options, as `tabsmith::model!`: an application
+//! that uses it needs `tabsmith` and nothing else.
 //!
 //! On real models, code is 2 to 2.8 times faster than walking the trees' arrays, and it
 //! takes a third less flash on a Cortex-M4F. Code takes longer to compile, so an ensemble

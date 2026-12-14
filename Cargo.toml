@@ -5,6 +5,7 @@ members = [
     "crates/tabsmith-embedded",
     "crates/tabsmith-macros",
     "crates/tabsmith-runtime",
+    "crates/tabsmith",
     "crates/tabsmith-workflow",
     "crates/tabsmith-cli",
 ]
@@ -13,11 +14,12 @@ members = [
 exclude = ["examples/predict-app"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 # Minimum supported Rust version of the workspace: Burn 0.22.1 declares 1.95, the
-# highest requirement in the dependency graph. tabsmith-contracts and tabsmith-runtime
-# override this with their own (lower) minimum. Both are checked by the `msrv` CI job.
+# highest requirement in the dependency graph. The crates that applications depend on
+# (tabsmith, tabsmith-contracts, tabsmith-embedded, tabsmith-macros and tabsmith-runtime)
+# override this with their own, lower minimum. Both are checked by the `msrv` CI job.
 rust-version = "1.95"
 authors = ["Tabsmith contributors"]
 # `repository` and `homepage` are inserted after `license` by tools/release/set-repo.sh OWNER/REPO.
@@ -26,14 +28,15 @@ repository = "https://github.com/NatMartini/Tabsmith"
 homepage = "https://github.com/NatMartini/Tabsmith"
 
 [workspace.dependencies]
-tabsmith-contracts = { path = "crates/tabsmith-contracts", version = "0.4.0" }
-tabsmith-embedded = { path = "crates/tabsmith-embedded", version = "0.4.0" }
-tabsmith-macros = { path = "crates/tabsmith-macros", version = "0.4.0" }
-tabsmith-runtime = { path = "crates/tabsmith-runtime", version = "0.4.0" }
-tabsmith-workflow = { path = "crates/tabsmith-workflow", version = "0.4.0" }
+tabsmith-contracts = { path = "crates/tabsmith-contracts", version = "0.5.0" }
+tabsmith-embedded = { path = "crates/tabsmith-embedded", version = "0.5.0" }
+tabsmith-macros = { path = "crates/tabsmith-macros", version = "0.5.0" }
+tabsmith-runtime = { path = "crates/tabsmith-runtime", version = "0.5.0" }
+tabsmith-workflow = { path = "crates/tabsmith-workflow", version = "0.5.0" }
 
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = { version = "1.0.145", features = ["float_roundtrip", "raw_value"] }
+# `raw_value` is turned on by tabsmith-workflow alone, not here: see its manifest.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 toml = "0.9.8"
 toml_edit = "0.23.9"
 thiserror = "2.0.17"

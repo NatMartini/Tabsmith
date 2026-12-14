@@ -62,7 +62,8 @@ jobs:
           fi
 
   # The minimum Rust versions declared in the manifests: the workspace (set by Burn) and
-  # the lighter tabsmith-contracts / tabsmith-runtime pair that applications depend on.
+  # the lighter library crates that applications depend on (tabsmith, tabsmith-contracts,
+  # tabsmith-embedded, tabsmith-macros, tabsmith-runtime), which all declare tabsmith-runtime's.
   msrv:
     name: msrv
     runs-on: ubuntu-latest
@@ -98,15 +99,17 @@ jobs:
           WORKSPACE: ${{ steps.msrv.outputs.workspace }}
         run: cargo "+$WORKSPACE" check --workspace --all-targets --locked
 
-      - name: Check tabsmith-contracts, tabsmith-runtime and predict-app with Rust ${{ steps.msrv.outputs.runtime }}
+      - name: Check the library crates and predict-app with Rust ${{ steps.msrv.outputs.runtime }}
         env:
           RUNTIME: ${{ steps.msrv.outputs.runtime }}
         run: |
-          cargo "+$RUNTIME" check -p tabsmith-contracts -p tabsmith-embedded -p tabsmith-macros -p tabsmith-runtime --all-targets --locked
+          cargo "+$RUNTIME" check -p tabsmith-contracts -p tabsmith-embedded -p tabsmith-macros -p tabsmith-runtime \
+            -p tabsmith --features tabsmith/runtime --all-targets --locked
           cargo "+$RUNTIME" check --manifest-path examples/predict-app/Cargo.toml --all-targets --locked
 
-  # Models compiled into Rust code (tabsmith-macros) build without the standard library:
-  # examples/embedded-predict is a no_std library for a Cortex-M4F and for WebAssembly.
+  # Models compiled into Rust code (tabsmith::model! and tabsmith_macros::model!) build
+  # without the standard library: examples/embedded-predict, with two models Tabsmith trained
+  # and one imported from XGBoost, is a no_std library for a Cortex-M4F and for WebAssembly.
   embedded:
     name: embedded
     runs-on: ubuntu-latest
@@ -136,13 +139,15 @@ jobs:
           cargo clippy --locked --manifest-path examples/embedded-predict/Cargo.toml --target thumbv7em-none-eabihf -- -D warnings
 
   # Kani, a bit-precise model checker, runs the proofs that model! generates in
-  # examples/embedded-predict/src/lib.rs: prediction never panics, for every possible
-  # input, stage by stage; each tree's code gives the bits of the runtime's walk, for every
-  # input; every row of every box stays inside the tree's range; and the four proofs of
-  # mutants.rs fail as they must. The check settings are in that crate's Cargo.toml. With
-  # Kani 0.68 on Linux, the 69 proofs take about 8 minutes together, and none needs 2 GB of
-  # memory (a GitHub-hosted runner has 16 GB). The rounding lemmas of tabsmith-embedded do
-  # not depend on the code and take about 10 minutes; tools/verify.sh --all runs them.
+  # examples/embedded-predict/src/lib.rs, for the two models Tabsmith trained and the one
+  # imported from XGBoost: prediction never panics, for every possible input, stage by stage;
+  # each tree's code gives the bits of the runtime's walk, for every input; every row of every
+  # box stays inside the tree's range; and the four proofs of mutants.rs fail as they must.
+  # The check settings are in that crate's Cargo.toml. With Kani 0.68 on Linux, the 112
+  # proofs take about 8 minutes together (the imported model's 43, two for each of its 20
+  # trees, about 35 s), and none needs 2 GB of memory (a GitHub-hosted runner has 16 GB). The
+  # rounding lemmas of tabsmith-embedded do not depend on the code and take about 10 minutes;
+  # tools/verify.sh --all runs them.
   kani:
     name: kani
     runs-on: ubuntu-latest
@@ -257,4 +262,6 @@ jobs:
       - name: rustdoc (library crates)
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --locked -p tabsmith-contracts -p tabsmith-embedded -p tabsmith-macros -p tabsmith-runtime -p tabsmith-workflow
+        run: |
+          cargo doc --no-deps --locked -p tabsmith-contracts -p tabsmith-embedded -p tabsmith-macros -p tabsmith-runtime \
+            -p tabsmith-workflow -p tabsmith --features tabsmith/runtime

@@ -8,11 +8,17 @@ Before 1.0, minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 A rule about what a model predicts over a region of inputs can be proved now, or refuted with
 an input, and a compiled model can carry rules that the compiler checks. A compiled tree model
 is proved to be the runtime's model, for every input, and its bounds are proved to hold. Every
 compiled model can predict while the crate compiles, and does, on the bundle's examples.
 Models trained by XGBoost and LightGBM become bundles, and XGBoost's margins come out bit for bit.
+A new crate, `tabsmith`, is all an application needs to compile one into its code:
+`cargo add tabsmith`, then `tabsmith::model!`. A security review pinned every CI action to a
+commit, bounded what an imported model file can make the importer allocate, and closed
+temporary-file paths to planted links.
 
 ### Added
 
@@ -52,6 +58,24 @@ Models trained by XGBoost and LightGBM become bundles, and XGBoost's margins com
   bundles, compiled by every `model!` test (code against arrays at every node, the compiler, the
   runtime on random records, bounds, the same bits on every platform) and checked against
   XGBoost's margins (`tests/imported.rs`).
+
+- **The `tabsmith` crate: `cargo add tabsmith`, then `tabsmith::model!(name, "path")`.** One
+  dependency compiles a bundle, imported or trained, into an application. `tabsmith::model!` is
+  `tabsmith_macros::model!`, with the same options, errors and generated module, and the code it
+  generates reaches the kernels as `tabsmith::embedded`, a re-export of tabsmith-embedded, so the
+  application needs no other crate. The `runtime` feature adds `tabsmith::runtime`
+  (tabsmith-runtime, which needs the standard library); without it the crate builds for
+  `no_std` targets. It needs Rust 1.88, as the crates it re-exports do.
+  `tabsmith_macros::model!` with tabsmith-embedded works as before; `tabsmith::model!` hands it
+  the path to the kernels through an internal prefix, not meant for other callers. Tests compile
+  an imported XGBoost bundle and a trained one through both macros and get the same bits, and
+  XGBoost's own margins for the imported one (`crates/tabsmith/tests/`).
+- `examples/embedded-predict` compiles a third model, 20 trees imported from XGBoost
+  (`fixtures/bundles/imported-xgboost-binary`), through `tabsmith::model!` with `kani`. CI builds
+  it for a Cortex-M4F and for WebAssembly, the power-on self-test replays its examples, a
+  constant assertion keeps its probability bounds inside (0, 1), and Kani proves it with 43 more
+  harnesses: every stage of its prediction never panics, and each tree's code is its walk and
+  stays in its range.
 
 - **Rules over regions of inputs: `tabsmith audit`.** A rule is one line,
   `conditions => claim`, for example
@@ -110,7 +134,8 @@ Models trained by XGBoost and LightGBM become bundles, and XGBoost's margins com
   a constant: through the arrays, one tree took 82 s and over 7 GB instead of 5 s and 130 MB.
   Trees kept as arrays get their code inside the proofs only. A walk proof grows with the whole
   ensemble, about 7 s and 1.3 GB per tree at 854 nodes and 32 s and 5.7 GB at 3,610, so a large
-  model takes hours; `cargo kani --harness` proves a subset.
+  model takes hours and more memory; `cargo kani --harness` splits the time, not the memory of
+  one proof.
 - `Trees::leaf_range` in tabsmith-embedded: the smallest and largest leaf one tree can reach in a
   box. `Trees::bounds` adds them up, with the same bits as before.
 - **Three rounding lemmas, proved with Kani in tabsmith-embedded**, which carry the ranges to the
@@ -127,9 +152,22 @@ Models trained by XGBoost and LightGBM become bundles, and XGBoost's margins com
 - New error code `E_RULE_INVALID` (exit 2) and phase `audit`: a rule that cannot be read, or that
   does not fit the bundle.
 - New error codes `E_IMPORT_INVALID` and `E_IMPORT_UNSUPPORTED` (exit 4) and phase `import`.
+- Library API: `TreesSpec` gains `sum`, `FeatureTransform::Numeric` gains `missing`,
+  `BundleEvaluation.valid` is an `Option`, and `kernels::numeric` takes `refuse_missing`; code
+  that builds these values by hand adds the fields. Bundles on disk are unchanged.
 - `tabsmith audit` refuses `within k sd` and `--stability` on a bundle without training
   statistics (an imported one), which has no standard deviations to measure with.
-- `serde_json` is built with `raw_value`, for the import's text-to-f32 parsing; no new crate.
+- tabsmith-workflow builds `serde_json` with `raw_value`, for the import's text-to-f32 parsing;
+  no new crate.
+- The READMEs and manuals describe the whole tool again: `crates/tabsmith-cli/README.md` has a
+  reference of every command (in English and Chinese), both top-level READMEs link to it and
+  to `docs/import.md` and SECURITY.md, and the crate READMEs cover rules, imports and the
+  compiler's own check of the examples.
+- **The README leads with importing.** Bring a model from XGBoost or LightGBM and compile it into
+  your Rust code with `tabsmith::model!`: `no_std`, no allocation, XGBoost's margins bit for bit,
+  output bounds at compile time, Kani proofs. Training from a CSV without Python is the second way
+  in. The crates' descriptions, keywords and categories (`artificial-intelligence`,
+  `no-std::no-alloc`) say the same, and the README's crates.io badge shows `tabsmith`.
 - **Security review of the repository (2026-11-07).** Every GitHub Action of the three workflows
   is pinned to a commit, with its version as a comment (Dependabot keeps the pins current); the
   `msrv` job checks the form of the versions it reads from the manifests and passes them to its
@@ -141,8 +179,22 @@ Models trained by XGBoost and LightGBM become bundles, and XGBoost's margins com
   LightGBM's `max_feature_idx` cannot overflow; `import::describe` reads a model without writing,
   and a property test feeds it randomly damaged copies of the test models. `cargo audit` with the
   advisory database of 2026-11-03 reports no vulnerability beyond the recorded exceptions.
-- CI's `kani` job runs 69 proofs instead of nine: 459 s on the development machine instead of
-  81 s, none above 1.8 GB.
+- **Newer RustSec advisories (2026-12-13).** Every lock file moves to serde_json 1.0.157, for
+  RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. RUSTSEC-2026-0650 applies because
+  this version turns on `raw_value`: with 1.0.154, one crafted request body of 1.7 MB overflowed
+  the 2 MiB stack of a thread that read it the way a `tabsmith serve` worker does, which stops
+  the whole server; 1.0.157 refuses it. No earlier release turns the feature on. The workspace
+  lock file moves to url 2.5.9 (RUSTSEC-2026-0592) and form_urlencoded 1.2.3, and two newer
+  advisories against zip 0.6 join its exceptions in `.cargo/audit.toml`; no build uses any of
+  the three. With the advisory database of 2026-12-11, `cargo audit` reports no vulnerability
+  beyond the recorded exceptions in any lock file.
+- **The published crates require serde_json 1.0.157 or later, and only tabsmith-workflow turns
+  on `raw_value`.** An application that depends on `tabsmith`, `tabsmith-runtime` or
+  `tabsmith-contracts` gets no `raw_value` from Tabsmith, and its lock file cannot keep a
+  serde_json that the advisories above apply to.
+- CI's `kani` job runs 112 proofs of `examples/embedded-predict` instead of nine: 415 s on the
+  development machine instead of 81 s, none above 1.8 GB. The `msrv` job checks the `tabsmith`
+  crate with Rust 1.88, and the `lint` job builds its documentation.
 - `self_check()` passes the examples through `black_box`, so that the device computes them and
   the optimiser cannot.
 - Compiled models predict 8 to 37 % faster against 0.4.0, mostly in `features` and `decode`,
@@ -162,6 +214,27 @@ Models trained by XGBoost and LightGBM become bundles, and XGBoost's margins com
   NaN row goes right at every split. Writing the documented rule down as the proofs' assumption
   found it. Only boxes with a NaN lower bound and no NaN upper bound change; `OUTPUT_BOUNDS` and
   every other box give the same bits as before.
+
+- **Comments that had fallen behind the code.** `exp` is tabsmith-embedded's own port of libm's
+  algorithm, not the `libm` crate, which `tests/portable.rs`, the tabsmith-macros README and
+  design decision D14 still named. tabsmith-runtime's documentation lists tabsmith-embedded among
+  its dependencies and says that a record needs the fields the model uses, not every field of the
+  bundle. The workspace manifest and CI's comments name all five crates that need only Rust 1.88.
+
+- **`tabsmith serve` reports no drift for an imported bundle.** An imported bundle carries no
+  training statistics: its transform has mean 0 and standard deviation 1 for every field, so
+  `GET /stats` measured the raw inputs against those and could report drift that was not there.
+  It now counts the inputs and gives their raw means and spreads, reports no drift, and says so
+  in a note.
+
+- **README claims that went too far.** XGBoost's margins come out bit for bit against XGBoost as
+  it computes them on Linux: a binary model's starting margin goes through the C library's
+  `logf`, so XGBoost on Windows can start such a model one ulp away, while a bundle keeps Linux's
+  margin on every platform. Only a bundle Tabsmith trains carries a conformal calibration,
+  permutation importance and training statistics; an imported one carries none of them. No model
+  above 3,610 nodes has been proved with Kani; by the measured trend, a walk proof of the README's
+  28,240-node model would take about 4 minutes and over 40 GB of memory, and
+  `cargo kani --harness` splits the time, not the memory of one proof.
 
 ## [0.4.0] - 2026-11-03
 
@@ -435,7 +508,8 @@ system with its evidence.
   run on Windows.
 - macOS is checked only by CI's Apple Silicon runners; nobody has run Tabsmith on a Mac by hand.
 
-[Unreleased]: https://github.com/NatMartini/Tabsmith/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/NatMartini/Tabsmith/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/NatMartini/Tabsmith/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/NatMartini/Tabsmith/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/NatMartini/Tabsmith/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/NatMartini/Tabsmith/compare/v0.1.0...v0.2.0

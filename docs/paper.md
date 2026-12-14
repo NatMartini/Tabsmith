@@ -1,6 +1,6 @@
 # The Model Is a Rust Program: Compiled, Verified Tabular Models from a CSV to `no_std`
 
-*Draft of a workshop-length paper (about 3,000 words). Every number below is reproduced
+*Draft of a workshop-length paper (about 5,600 words). Every number below is reproduced
 by a command or a report in the repository; the sections that cite `reports/` are the
 evidence, this text is the argument.*
 
@@ -154,7 +154,7 @@ anything, and replays the examples (the self-check) on the target machine.
 ### 4.1 Compilation
 
 ```rust
-tabsmith_macros::model!(defects, "bundles/run-003");   // verified at compile time
+tabsmith::model!(defects, "bundles/run-003");   // verified at compile time
 
 let reading = defects::Input {
     line: Some(defects::Line::B),       // a misspelled field or category does not compile
@@ -164,8 +164,10 @@ let reading = defects::Input {
 let p = defects::predict(&reading)?;    // p.label, p.probability
 ```
 
-The macro loads the bundle with the runtime's own loader (every hash, every format
-version, the self-check), so a damaged or tampered bundle is a compile error, and
+An application depends on one crate, `tabsmith`, which brings the macro
+(`tabsmith_macros::model!`) and the kernels its code calls. The macro loads the bundle with
+the runtime's own loader (every hash, every format version, the self-check), so a damaged or
+tampered bundle is a compile error, and
 `include_bytes!` makes cargo rebuild when a file of the bundle changes. It then
 generates a module. `Input` has one field per feature the model uses: `Option<f64>` for
 a number (a missing value is imputed as in training), an enum of the categories seen
@@ -179,7 +181,7 @@ feature and points forward inside its own tree, so a walk can neither leave the 
 loop. Each tree also becomes a `const fn` of nested `if`s, generated from those arrays, and
 `outputs` adds them up.
 
-A network calls the kernels of a small `no_std` crate (`tabsmith-embedded`, about 200
+A network calls the kernels of a small `no_std` crate (`tabsmith-embedded`, about 600
 lines of arithmetic) that the runtime calls too, and a generated tree repeats the
 arithmetic of the trees' kernel. Each kernel fixes its order of operations, and `exp` is
 libm's algorithm, written in the kernel crate. That is why a compiled model and the runtime
@@ -265,9 +267,9 @@ the deepest tree plus two, the widest layer plus two, the number of missing-valu
 tokens plus two. Nothing is written by hand, so every model compiled with the option
 gets the same proofs.
 
-For the two models of the embedded example (14 trees with 854 nodes; a 35-32-16-1
-network), the six harnesses, and three more for the same trees as arrays, pass with Kani
-0.68 (CBMC 6.11), each under 2 GB of memory (`reports/kani/`). Two findings
+For the two models Tabsmith trained for the embedded example (14 trees with 854 nodes; a
+35-32-16-1 network), the six harnesses, and three more for the same trees as arrays, pass
+with Kani 0.68 (CBMC 6.11), each under 2 GB of memory (`reports/kani/`). Two findings
 are recorded there. As arrays, a single proof of all 14 tree walks needs more than 14 GB of
 memory, because every array index depends on the comparisons before it and nothing can be
 sliced away, so those trees are proved one walk at a time, in 10 s and 1.7 GB. As generated
@@ -295,9 +297,9 @@ smaller sum never gives a larger sum (two lemmas, one operand at a time), and ro
 proof rather than by argument. Each harness takes one tree with a constant index: with a
 symbolic index, the range proof of 14 trees exhausted 14 GB, and on the arrays' walk
 instead of the code it took 82 s and over 7 GB for one tree. Four harnesses that must fail,
-each with one deliberate mistake, keep the proofs from passing vacuously. With them, the
-example's 69 harnesses run in one `cargo kani` in 459 s. Stating the assumption precisely
-also found a bug: the documentation said that a NaN bound lets a feature be NaN, and for a
+each with one deliberate mistake, keep the proofs from passing vacuously. With them, and with
+43 for a third model, 20 trees imported from XGBoost (Section 4.5), the example's 112
+harnesses run in one `cargo kani` in 415 s. Stating the assumption precisely also found a bug: the documentation said that a NaN bound lets a feature be NaN, and for a
 NaN lower bound the analysis did not, so a NaN row of such a box could reach a leaf outside
 the bounds. The conformal calibration of Section 3 says something about error. Panics,
 values and error are different claims, and the bundle keeps them apart.
@@ -363,7 +365,8 @@ had 1,498 of 12,000 margins one ulp off with a correctly rounded start.
 
 On 100,000 rows each, models of 300 and 1,200 trees made by XGBoost 3.4.1 on Linux gave their
 margins bit for bit on all 270,980 rows the bundles accepted, computed by the runtime on Windows,
-and the compiled fixture model gives them in both forms and in the compiler. The rows not
+and the compiled fixture model gives them in both forms and in the compiler. The embedded example
+compiles that fixture, 20 trees, for a Cortex-M4F, with its proofs (Section 4.3). The rows not
 accepted have a missing value in a field whose splits send one left at some and right at others,
 which no imputation reproduces; such a field refuses missing values rather than predict
 differently. LightGBM keeps f64 leaves, which the format holds as f32, so its raw scores come
@@ -399,8 +402,8 @@ LightGBM on the same machine, rows and settings (Section 5.5).
 
 The bundle loader was fuzzed with libFuzzer for 5.3 million inputs without a crash
 (`reports/fuzz/`). Every workspace crate forbids `unsafe`. Property tests cover
-predictions, metrics, splits, epoch orders and damaged bundles; 305 automated tests and
-15 doctests run on Linux, macOS and Windows in CI, including process-level tests that
+predictions, metrics, splits, epoch orders and damaged bundles; 318 automated tests and
+17 doctests run on Linux, macOS and Windows in CI, including process-level tests that
 drive the real binary and a crash-and-resume test that aborts the process.
 
 ### 5.4 The same trees on every operating system
@@ -461,10 +464,11 @@ documented in `docs/design-decisions.md` and drafted as upstream reports.
 
 ## 7. Limitations
 
-The proofs cover the two example models, not every bundle, until a user runs `cargo
+The proofs cover the three example models, not every bundle, until a user runs `cargo
 kani` on their own compiled model; the macro generates the harnesses, the user runs
-them, and the walk proofs grow with the size of the whole ensemble, so a large model
-takes hours. The order of the additions in `outputs` is the same as the kernel's by
+them, and the walk proofs grow with the size of the whole ensemble: none has been run
+above 3,610 nodes, and by the measured trend one walk proof of a 28,240-node model would
+need about 4 minutes and over 40 GB of memory. The order of the additions in `outputs` is the same as the kernel's by
 construction and by test, not by proof, and nothing is proved about a network's values.
 The output bounds of a network over all inputs are infinite; the useful bounds
 need a box, and the box is the user's claim about the inputs. Conformal coverage is

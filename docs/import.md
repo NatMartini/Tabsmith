@@ -4,8 +4,10 @@
 
 `tabsmith import` turns a gradient-boosted model trained by XGBoost or LightGBM into a bundle.
 The bundle then works like one Tabsmith trained: `tabsmith predict` and `serve`,
-`Predictor::load` in a Rust application, `model!` (compiled into the application, `no_std`,
-`const`), the browser build, and `tabsmith audit`.
+`Predictor::load` in a Rust application, `tabsmith::model!` (compiled into the application,
+`no_std`, `const`; [below](#compile-it-into-your-code)), the browser build, and `tabsmith audit`.
+The exceptions need training statistics, which an imported bundle does not have: `serve` reports
+no drift, and `audit` takes ranges instead of `within k sd` ([below](#what-the-bundle-records)).
 
 ```sh
 # Python, where the model was trained
@@ -32,6 +34,28 @@ tabsmith predict --bundle bundles/xgb --input rows.csv
 
 `--json` prints the bundle's manifest, its self-check and what was imported.
 
+## Compile it into your code
+
+```sh
+cargo add tabsmith
+```
+
+```rust
+tabsmith::model!(defects, "bundles/xgb");   // relative to Cargo.toml; verified while the crate compiles
+
+let reading = defects::Input { temp_mean: Some(71.4), ..defects::EXAMPLES[0] };
+let margin = defects::outputs(&defects::features(&reading)?)[0];   // XGBoost's margin, bit for bit
+let p = defects::predict(&reading)?;                                // and its probability, in f64
+```
+
+The module needs no `std` and allocates nothing, and the compiler checks it against the bundle's
+examples. `tabsmith::model!` is `tabsmith_macros::model!` behind one dependency. A crate that
+depends on `tabsmith-macros` and `tabsmith-embedded` can still call `tabsmith_macros::model!`,
+with the same options: `kani` for proofs, `tree_code` or `tree_arrays`, and `rule(…)`. A field
+that refuses missing values refuses `None` there too (`InputError::Missing`), and a rule takes
+ranges such as `temp_mean in 20..=80`, since an imported bundle has no training statistics for
+`within k sd`.
+
 ## What it imports
 
 | | XGBoost (JSON) | LightGBM (text) |
@@ -52,7 +76,8 @@ classes than it has trees. A file that is not one of the two formats is `E_IMPOR
 ## How close the bundle is
 
 **XGBoost: bit for bit.** The bundle's raw outputs are XGBoost's margins
-(`predict(…, output_margin=True)`), to the last bit, for every input:
+(`predict(…, output_margin=True)`) as XGBoost computes them on Linux, to the last bit, for every
+input:
 
 - XGBoost sends `x < s` left, Tabsmith `x <= t`. The import stores `t` = the f32 just below
   `s`, which splits every f32 `x` the same way, and both round the inputs to f32.
@@ -62,9 +87,10 @@ classes than it has trees. A file that is not one of the two formats is `E_IMPOR
   model config says so (`"sum": "f32"`); the runtime, the compiled code and the compiler add them
   that way.
 - A binary model starts from `-logf(1/p - 1)` for its `base_score` `p`. C libraries round
-  `logf` differently (glibc and the Windows CRT disagree on 501,924 f32 inputs), so the import
-  carries glibc's `logf`, ported from Arm's code and equal to glibc on every positive f32: the
-  margin XGBoost computes on Linux, on every platform.
+  `logf` differently (glibc and the Windows CRT disagree on 501,924 f32 inputs), so XGBoost on
+  Windows, or with another C library (macOS was not measured), can start such a model one ulp
+  away from XGBoost on Linux. The import carries glibc's `logf`, ported from Arm's code and
+  equal to glibc on every positive f32: the margin XGBoost computes on Linux, on every platform.
 
 The probability (sigmoid, softmax) is computed from that margin in f64; XGBoost computes it in
 f32, so the two can differ by a few units in the 8th digit.
@@ -105,7 +131,10 @@ split, and the choices differ. Fields that had none usually accept them.
   SHA-256.
 - `transform.json`: one numeric feature per field, mean 0 and std 1, `fitted_rows` 0. With no
   training statistics, `tabsmith audit` refuses `within k sd` and `--stability`: give ranges with
-  `in a..=b` instead.
+  `in a..=b` instead. `tabsmith serve`'s `GET /stats` counts the inputs and gives their raw
+  means and spreads, but reports no drift, and its note says why.
+- No `conformal.json` or `importance.json`: there is no validation split to compute them on, so
+  predictions carry no interval or prediction set.
 - `min_runtime_version` is the version that wrote it: older runtimes do not know `sum` and
   `missing`, and refuse the bundle rather than predict differently.
 - `examples/`: five records built from the trees' thresholds, with the outputs Tabsmith computed.
@@ -131,18 +160,20 @@ equal `booster.predict(…, output_margin=True)` bit for bit;
 
 ## 中文
 
-`tabsmith import` 把 XGBoost 或 LightGBM 训练的梯度提升模型变成模型包。之后它和 Tabsmith 自己训练的模型包一样可用：`tabsmith predict` 和 `serve`、Rust 应用里的 `Predictor::load`、`model!`（编译进应用，支持 `no_std` 和 `const`）、浏览器版本，以及 `tabsmith audit`。
+`tabsmith import` 把 XGBoost 或 LightGBM 训练的梯度提升模型变成模型包。之后它和 Tabsmith 自己训练的模型包一样可用：`tabsmith predict` 和 `serve`、Rust 应用里的 `Predictor::load`、`tabsmith::model!`（编译进应用，支持 `no_std` 和 `const`）、浏览器版本，以及 `tabsmith audit`。例外是需要训练统计量的功能，导入的模型包没有训练统计量：`serve` 不报告漂移，`audit` 只接受范围，不接受 `within k sd`。
 
 在 Python 里用 `booster.save_model("model.json")`（XGBoost，JSON 格式，不是二进制的 .ubj）或 `booster.save_model("model.txt")`（LightGBM，文本格式）保存模型，然后运行 `tabsmith import model.json --out bundles/xgb`。选项：`--out` 要创建的模型包目录（必填）；`--name` 模型包名称；`--target` 预测列的名称（默认 `target`）；`--labels` 按模型顺序给出类别标签（二分类为“负类,正类”，默认 `0`、`1`……）；`--features` 按模型的特征顺序给出输入字段名（默认用模型里的名字，XGBoost 没有名字时为 `f0`、`f1`……）；`--threshold` 二分类的判定阈值（默认 0.5）。
 
+**编译进代码。** `cargo add tabsmith`，然后在代码里写 `tabsmith::model!(defects, "bundles/xgb")`（路径相对于 Cargo.toml，crate 编译时校验模型包）：`defects::outputs(&defects::features(&reading)?)` 逐位给出 XGBoost 的 margin，`defects::predict(&reading)?` 给出在 f64 中算出的概率。生成的模块不依赖 `std`、不分配内存，编译器会用模型包的示例核对它。`tabsmith::model!` 就是 `tabsmith_macros::model!`，只是只需一个依赖；依赖 `tabsmith-macros` 和 `tabsmith-embedded` 的 crate 仍可以写 `tabsmith_macros::model!`，选项相同（`kani` 证明、`tree_code` 或 `tree_arrays`、`rule(…)`）。拒收缺失值的字段在这里同样拒收 `None`（`InputError::Missing`）；导入的模型包没有训练统计量，规则只能用 `temp_mean in 20..=80` 这样的范围，不能用 `within k sd`。
+
 **能导入的模型。** XGBoost：`gbtree`；目标函数 `binary:logistic`、`binary:logitraw`、`multi:softprob`、`multi:softmax`，以及输出就是 margin 的回归（`reg:squarederror`、`reg:absoluteerror`、`reg:pseudohubererror`、单分位数的 `reg:quantileerror`、`reg:squaredlogerror`）。LightGBM：梯度提升树；目标函数 `binary`（`sigmoid:1`）、`multiclass`、`regression`、`regression_l1`、`huber`、`fair`、`quantile`、`mape`。特征必须是数值。以下情况会被拒绝并说明原因（`E_IMPORT_UNSUPPORTED`）：类别切分和类别特征；输出经过其他链接函数（如 `reg:logistic`、泊松、伽马、tweedie、`cross_entropy`、`multiclassova`、`reg_sqrt`）；`binary:hinge` 和排序；XGBoost 的 `dart`、`gblinear`、随机森林、向量叶子和多目标模型；LightGBM 的线性树和不等于 1 的 `sigmoid`；只有两个类别的多分类模型（请按二分类训练）；声明超过 1,048,576 个特征、或类别数超过树数的模型。不是这两种格式的文件报 `E_IMPORT_INVALID`。
 
-**有多接近。** XGBoost 逐位一致：模型包的原始输出就是 XGBoost 的 margin（`predict(…, output_margin=True)`），对每个输入都精确到最后一位。XGBoost 把 `x < s` 送往左边，Tabsmith 是 `x <= t`，导入把 `t` 存为紧挨 `s` 下方的 f32，对每个 f32 输入切分结果相同，而两者都先把输入舍入到 f32。阈值和叶子从十进制文本直接解析成 f32。叶子按 XGBoost 的树序在 f32 中相加，起点是舍入到 f32 的起始值；模型配置写明这一点（`"sum": "f32"`）。二分类模型的起点是 `-logf(1/p - 1)`，不同 C 库对 `logf` 舍入不同（glibc 和 Windows CRT 在 501,924 个 f32 输入上不同），所以导入自带移植自 Arm 代码的 glibc `logf`，它在每个正 f32 上都等于 glibc：在任何平台上都得到 XGBoost 在 Linux 上的起点。概率（sigmoid、softmax）由这个 margin 在 f64 中算出，XGBoost 在 f32 中算，两者可能在第 8 位有效数字上差几个单位。LightGBM 的叶子是 f64，模型包存最接近的 f32；导入为每个模型算出模型包原始输出与 LightGBM 原始得分之差的上界并报告（300 棵树时约 2e-5，实测约 7e-7）。阈值向下舍入到 f32，对每个本身是 f32 值的输入都走 LightGBM 的分支；LightGBM 用 f64 比较输入，所以不是 f32 值的输入在离阈值比 f32 精度还近时可能走另一边（报告中 9 万行里有 31 到 91 行）。
+**有多接近。** XGBoost 逐位一致：模型包的原始输出就是 Linux 上的 XGBoost 算出的 margin（`predict(…, output_margin=True)`），对每个输入都精确到最后一位。XGBoost 把 `x < s` 送往左边，Tabsmith 是 `x <= t`，导入把 `t` 存为紧挨 `s` 下方的 f32，对每个 f32 输入切分结果相同，而两者都先把输入舍入到 f32。阈值和叶子从十进制文本直接解析成 f32。叶子按 XGBoost 的树序在 f32 中相加，起点是舍入到 f32 的起始值；模型配置写明这一点（`"sum": "f32"`）。二分类模型的起点是 `-logf(1/p - 1)`，不同 C 库对 `logf` 舍入不同（glibc 和 Windows CRT 在 501,924 个 f32 输入上不同），所以 Windows 上的 XGBoost（或者换用其他 C 库时；macOS 没有测过）可能让这类模型从和 Linux 上差一个 ulp 的起点开始。导入自带移植自 Arm 代码的 glibc `logf`，它在每个正 f32 上都等于 glibc：在任何平台上都得到 XGBoost 在 Linux 上的起点。概率（sigmoid、softmax）由这个 margin 在 f64 中算出，XGBoost 在 f32 中算，两者可能在第 8 位有效数字上差几个单位。LightGBM 的叶子是 f64，模型包存最接近的 f32；导入为每个模型算出模型包原始输出与 LightGBM 原始得分之差的上界并报告（300 棵树时约 2e-5，实测约 7e-7）。阈值向下舍入到 f32，对每个本身是 f32 值的输入都走 LightGBM 的分支；LightGBM 用 f64 比较输入，所以不是 f32 值的输入在离阈值比 f32 精度还近时可能走另一边（报告中 9 万行里有 31 到 91 行）。
 
 **输入。** 每个字段按原值使用（不做标准化），舍入到 f32。缺失值是 null、NaN，或 CSV 中的 `""`、`NA`、`null`。无穷大和超出 f32 范围的数会被拒绝（`E_INVALID_VALUE`），而 XGBoost 会把它们舍入成无穷大，LightGBM 则按原值比较。
 
 **缺失值。** 库的每个切分把缺失值送往一边：XGBoost 按该切分的 `default_left`；LightGBM 在缺失类型为 NaN 时按 `default_left`，为 None 时当作数值 0。导入为每个字段寻找一个在其所有切分上都和缺失值走同一边的值；找到就用它填补缺失值，模型包仍然精确。找不到（有的切分送往左边，有的送往右边）时，该字段拒收缺失值：`input.schema.json` 中 `nullable` 为 false，`transform.json` 中 `missing` 为 `refuse`，缺这个值的记录报 `E_INVALID_VALUE`，而不是得到和库不同的预测。训练时就有缺失值的字段通常会拒收：每个库为每个切分各选了一个方向，而这些方向并不一致。训练时没有缺失值的字段通常都接受。
 
-**模型包里记录的内容。** `evaluation.json` 和 manifest：状态为 `imported`，没有指标（Tabsmith 没有评估这个模型），附注写明库、版本、目标函数、模型文件的 SHA-256、输出有多接近，以及拒收缺失值的字段；manifest 的 `provenance.candidate` 为 `xgboost` 或 `lightgbm`，`provenance.config_hash` 是模型文件的 SHA-256。`transform.json`：每个字段一个数值特征，均值 0、标准差 1，`fitted_rows` 为 0；由于没有训练统计量，`tabsmith audit` 拒绝 `within k sd` 和 `--stability`，请改用 `in a..=b` 给出范围。`min_runtime_version` 是写出它的版本：旧运行时不认识 `sum` 和 `missing`，会拒绝加载，而不是给出不同的预测。
+**模型包里记录的内容。** `evaluation.json` 和 manifest：状态为 `imported`，没有指标（Tabsmith 没有评估这个模型），附注写明库、版本、目标函数、模型文件的 SHA-256、输出有多接近，以及拒收缺失值的字段；manifest 的 `provenance.candidate` 为 `xgboost` 或 `lightgbm`，`provenance.config_hash` 是模型文件的 SHA-256。`transform.json`：每个字段一个数值特征，均值 0、标准差 1，`fitted_rows` 为 0；由于没有训练统计量，`tabsmith audit` 拒绝 `within k sd` 和 `--stability`，请改用 `in a..=b` 给出范围；`tabsmith serve` 的 `GET /stats` 统计输入、给出原始值的均值和离散度，但不报告漂移，并在附注里说明原因。没有 `conformal.json` 和 `importance.json`：没有验证集可以用来计算它们，所以预测不带区间或预测集。`min_runtime_version` 是写出它的版本：旧运行时不认识 `sum` 和 `missing`，会拒绝加载，而不是给出不同的预测。
 
 **用自己的数据核对。** 用 XGBoost 在 Python 里预测同一个 CSV，再用 `tabsmith predict --bundle bundles/xgb --input rows.csv --output predictions.csv`，两边的概率相差约 1e-7。在 Rust 里，`Predictor::outputs` 给出原始输出，逐位等于 `booster.predict(…, output_margin=True)`；`crates/tabsmith-workflow/tests/import.rs` 就是这样检查 `fixtures/import` 中的模型的。

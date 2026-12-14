@@ -1,6 +1,6 @@
 [package]
 name = "tabsmith-cli"
-description = "The `tabsmith` command-line tool: a CSV/Parquet file to a trained, verified model bundle (binary, multiclass or regression) that Rust applications load without Python."
+description = "The `tabsmith` command-line tool: imports XGBoost and LightGBM models, or trains a classifier or regressor from a CSV or Parquet file without Python, as a verified bundle that Rust applications load or compile into their code."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,14 +10,17 @@ homepage.workspace = true
 documentation = "https://github.com/NatMartini/Tabsmith#readme"
 authors.workspace = true
 readme = "README.md"
-keywords = ["machine-learning", "cli", "tabular", "classification", "training"]
-categories = ["command-line-utilities", "science"]
+keywords = ["xgboost", "lightgbm", "machine-learning", "training", "tabular"]
+categories = ["command-line-utilities", "artificial-intelligence", "science"]
 # The CLI integration tests stay in the repository; the package ships the sources only.
 include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [[bin]]
 name = "tabsmith"
 path = "src/main.rs"
+# The binary has no API to document, and its pages would overwrite the `tabsmith` crate's in
+# target/doc/tabsmith.
+doc = false
 
 [features]
 # GPU training: `cargo install tabsmith-cli --features gpu` (or just `vulkan` / `cuda`).

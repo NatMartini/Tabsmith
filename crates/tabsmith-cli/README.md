@@ -1,12 +1,12 @@
 # tabsmith-cli
 
-The `tabsmith` command-line tool: from a local CSV/Parquet file to a trained,
-verified tabular model (binary or multiclass classifier, or regressor), packaged as a
-bundle that a Rust application loads with
-[`tabsmith-runtime`](https://crates.io/crates/tabsmith-runtime) or compiles into its
-code with [`tabsmith-macros`](https://crates.io/crates/tabsmith-macros).
+The `tabsmith` command-line tool. It imports a model trained by XGBoost or LightGBM, or
+trains one from a local CSV/Parquet file without Python (binary or multiclass classifier,
+or regressor), as a verified bundle that a Rust application compiles into its code with
+[`tabsmith`](https://crates.io/crates/tabsmith) (`tabsmith::model!`) or loads with
+[`tabsmith-runtime`](https://crates.io/crates/tabsmith-runtime).
 
-Release 0.4. It trains a linear baseline and a small MLP with Burn 0.22 (Flex CPU
+Release 0.5. It trains a linear baseline and a small MLP with Burn 0.22 (Flex CPU
 backend) and Tabsmith's own deterministic gradient-boosted trees; checks rules over
 regions of inputs (`audit`: a proof, or an input that breaks the rule); and imports models
 trained by XGBoost and LightGBM (`import`: XGBoost's margins bit for bit). The prebuilt
@@ -42,6 +42,16 @@ cargo install tabsmith-cli --locked --features gpu   # with Vulkan and CUDA trai
 Every method installs a command named `tabsmith`.
 
 ## Quick start
+
+Bring a model that XGBoost saved as JSON (`booster.save_model("model.json")`) or LightGBM as
+text:
+
+```text
+tabsmith import model.json --out bundles/xgb --target defect --labels ok,defect
+tabsmith predict --bundle bundles/xgb --input rows.csv
+```
+
+Or train one from a CSV, without Python:
 
 ```text
 tabsmith sample-data machines.csv                # 10,000 synthetic rows (CC0), target `defect`
@@ -104,7 +114,7 @@ and rules, 3 data, 4 bundles and imports, 5 devices, 6 runs, 7 evaluation discip
 | `evaluate --run RUN \| --bundle DIR [--split valid\|test] [--allow-test-reuse] [--allow-unverified-rows]` | evaluates a run, or a bundle on the current data, on a split; the test split is used once per data version |
 | `bundle build --run RUN [--out DIR] [--allow-unevaluated]`, `bundle check DIR`, `bundle list` | builds an immutable bundle from a completed, test-evaluated run; verifies one on this machine (hashes, versions, schema, example predictions); lists the project's bundles |
 | `predict --input FILE [--bundle DIR] [--output FILE] [--keep COLS]` | predicts a CSV/Parquet/JSON/JSONL file with a bundle (default: the newest evaluated bundle); CSV to stdout or `--output` (.csv or .jsonl) |
-| `serve [--bundle DIR] [--host H] [--port P] [--threads N] [--allow-reload]` | serves a bundle over HTTP: `POST /predict`, `GET /schema`, `GET /health`, `GET /stats` (input drift), `POST /reload` with `--allow-reload`. No authentication or timeouts; keep `127.0.0.1` or put a proxy in front |
+| `serve [--bundle DIR] [--host H] [--port P] [--threads N] [--allow-reload]` | serves a bundle over HTTP: `POST /predict`, `GET /schema`, `GET /health`, `GET /stats` (input drift; for an imported bundle, which has no training statistics, the inputs' raw means and spreads and no drift), `POST /reload` with `--allow-reload`. No authentication or timeouts; keep `127.0.0.1` or put a proxy in front |
 | `audit --rule RULE … [--rules FILE] [--boxes N] [--seconds S] [--bundle DIR]` | checks each rule `conditions => claim` for every input of its region: proved, refuted with an input, or undecided within the budget of boxes |
 | `audit --stability K --input FILE [--bundle DIR]` | asks of every record whether its label survives a move of each number by up to `K` training standard deviations, and shows an input that changes it |
 | `import MODEL --out DIR [--name N] [--target COL] [--labels a,b,…] [--features f1,f2,…] [--threshold P]` | turns an XGBoost (JSON) or LightGBM (text) model into a bundle; XGBoost's margins bit for bit, LightGBM's raw scores within a reported bound |
@@ -117,12 +127,13 @@ file, every error code, importing models, the design decisions and the measured 
 
 ## 中文
 
-`tabsmith` 命令行工具：从本地 CSV/Parquet 文件训练、验证表格模型（二分类、多分类或回归），
-并打包成 Rust 应用可通过 `tabsmith-runtime` 加载、或通过 `tabsmith-macros` 编译进代码的模型包（bundle）。
-0.4 版训练线性基线、小型 MLP（Burn 0.22）和自研的确定性梯度提升树；`tabsmith audit` 对一个输入区域判定规则：
+`tabsmith` 命令行工具：导入 XGBoost 或 LightGBM 训练的模型，或者不用 Python、从本地 CSV/Parquet 文件训练表格模型
+（二分类、多分类或回归），做成经过校验的模型包（bundle）；Rust 应用可以用 `tabsmith` crate（`tabsmith::model!`）把它编译进代码，
+或用 `tabsmith-runtime` 加载。
+0.5 版训练线性基线、小型 MLP（Burn 0.22）和自研的确定性梯度提升树；`tabsmith audit` 对一个输入区域判定规则：
 给出证明，或者给出一个违反规则、并被真实预测过的输入；`tabsmith import` 把 XGBoost（JSON）或 LightGBM（文本）模型变成模型包，
-XGBoost 的 margin 逐位一致。预编译二进制只含 CPU，GPU 训练需用 `--features gpu` 构建。快速上手：`tabsmith sample-data machines.csv`，然后
-`tabsmith train machines.csv --target defect --group device_id`。安装方式见上文；中文文档见仓库中的 `README.zh-CN.md`。
+XGBoost 的 margin 逐位一致。预编译二进制只含 CPU，GPU 训练需用 `--features gpu` 构建。快速上手：`tabsmith import model.json --out bundles/xgb --target defect --labels ok,defect`
+导入一个模型；或者从 CSV 训练：`tabsmith sample-data machines.csv`，然后 `tabsmith train machines.csv --target defect --group device_id`。安装方式见上文；中文文档见仓库中的 `README.zh-CN.md`。
 
 ### 命令一览
 
@@ -143,7 +154,7 @@ XGBoost 的 margin 逐位一致。预编译二进制只含 CPU，GPU 训练需�
 | `evaluate --run RUN \| --bundle DIR [--split valid\|test] [--allow-test-reuse] [--allow-unverified-rows]` | 在某个切分上评估一个 Run，或在当前数据上评估一个模型包；测试集每个数据版本只用一次 |
 | `bundle build --run RUN [--out DIR] [--allow-unevaluated]`、`bundle check DIR`、`bundle list` | 从已完成、已测试评估的 Run 构建不可变模型包；在本机校验模型包（哈希、版本、schema、示例预测）；列出项目里的模型包 |
 | `predict --input FILE [--bundle DIR] [--output FILE] [--keep COLS]` | 用模型包预测 CSV/Parquet/JSON/JSONL 文件（默认用最新的已评估模型包） |
-| `serve [--bundle DIR] [--host H] [--port P] [--threads N] [--allow-reload]` | 通过 HTTP 提供服务：`POST /predict`、`GET /schema`、`GET /health`、`GET /stats`（输入漂移），加 `--allow-reload` 后有 `POST /reload`。没有认证和超时，请保持 `127.0.0.1` 或在前面放反向代理 |
+| `serve [--bundle DIR] [--host H] [--port P] [--threads N] [--allow-reload]` | 通过 HTTP 提供服务：`POST /predict`、`GET /schema`、`GET /health`、`GET /stats`（输入漂移；导入的模型包没有训练统计量，只给出输入原始值的均值和离散度，不报告漂移），加 `--allow-reload` 后有 `POST /reload`。没有认证和超时，请保持 `127.0.0.1` 或在前面放反向代理 |
 | `audit --rule RULE … [--rules FILE] [--boxes N] [--seconds S] [--bundle DIR]` | 对每条 `条件 => 结论` 规则检查其区域内的每个输入：证明、给出反例，或在盒子预算内未定 |
 | `audit --stability K --input FILE [--bundle DIR]` | 问每条记录：各数值移动至多 `K` 个训练标准差后，标签是否还能保持；能改变时给出那个输入 |
 | `import MODEL --out DIR [--name N] [--target COL] [--labels a,b,…] [--features …] [--threshold P]` | 把 XGBoost（JSON）或 LightGBM（文本）模型变成模型包；XGBoost 的 margin 逐位一致，LightGBM 的原始得分在报告的误差界内 |

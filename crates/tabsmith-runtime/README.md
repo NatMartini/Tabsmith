@@ -6,16 +6,18 @@ gradient-boosted tree ensembles on the CPU. It also compiles to WebAssembly unch
 
 It depends only on `tabsmith-contracts`, `tabsmith-embedded`, `serde`, `serde_json` and
 `safetensors`: no training engine (Burn), no data engine (Polars), no Python. Bundles are
-built with the [`tabsmith`](https://crates.io/crates/tabsmith-cli) command-line tool.
-To compile a bundle into your code instead, with typed inputs and `no_std` inference
-that predicts the same bits, see [`tabsmith-macros`](https://crates.io/crates/tabsmith-macros).
+trained, or imported from XGBoost and LightGBM, with the `tabsmith` command-line tool
+([`tabsmith-cli`](https://crates.io/crates/tabsmith-cli)). To compile a bundle into your code
+instead, with typed inputs and `no_std` inference that predicts the same bits, see
+[`tabsmith`](https://crates.io/crates/tabsmith) (`tabsmith::model!`); its `runtime` feature
+re-exports this crate as `tabsmith::runtime`.
 
 ```rust
 use tabsmith_runtime::{LoadOptions, Predictor, Record};
 
 // A bundle built by `tabsmith train` (here from the synthetic sample data).
 let predictor = Predictor::load("bundles/run-002", LoadOptions::cpu())?;
-// Every input field of the bundle is required (see its input.schema.json, or
+// Every field the model uses is required (see the bundle's input.schema.json, or
 // complete records in examples/input.json); `None` is a missing value, imputed
 // as in training.
 let record = Record::new()
@@ -92,7 +94,7 @@ in the [repository](https://github.com/NatMartini/Tabsmith)
 Tabsmith 的轻量预测运行时：校验 bundle、执行与训练时相同的冻结预处理、在 CPU 上运行
 FP32 的全连接网络与梯度提升树，并可原样编译为 WebAssembly。只依赖 `tabsmith-contracts`、
 `tabsmith-embedded`、`serde`、`serde_json` 和 `safetensors`，不包含 Burn、Polars 或 Python。
-想把模型直接编译进代码（输入是类型，推理不依赖 `std`，结果逐位相同），见 `tabsmith-macros`。预测结果随任务而定：
+想把模型直接编译进代码（输入是类型，推理不依赖 `std`，结果逐位相同），见 `tabsmith` crate（`tabsmith::model!`）；打开它的 `runtime` 特性后，本 crate 就是 `tabsmith::runtime`。预测结果随任务而定：
 `probability()`（二分类、多分类）、`probabilities()`（多分类）、`value()`（回归）。模型包带有 conformal 校准（`conformal.json`）时，
 预测还附带 `interval`（回归）或 `prediction_set`（分类）：在与校准行同分布的行上，真值落在其中的概率约为 `1 − alpha`。
 `Predictor` 实现了 `tabsmith_embedded::Model` trait，用 `tabsmith-macros` 编译进代码的模型也实现了它，应用代码可以只写一份。

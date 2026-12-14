@@ -139,7 +139,7 @@ def pipeline(c: dict, w: dict) -> str:
     for i, line in enumerate(w["bundle"][1]):
         out.append(text(608, 220 + 18 * i, line, 13, c["muted"], anchor="middle"))
 
-    codes = ["tabsmith-runtime", "tabsmith_macros::model!", "WebAssembly", "tabsmith serve"]
+    codes = ["tabsmith-runtime", "tabsmith::model!", "WebAssembly", "tabsmith serve"]
     for i, ((title, note), code) in enumerate(zip(w["targets"], codes)):
         y = 6 + 98 * i
         link(f"M698 192C720 192 720 {y + 39} 742 {y + 39}")

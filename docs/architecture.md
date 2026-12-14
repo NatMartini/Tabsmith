@@ -94,8 +94,11 @@ model's input contract as types, the weights as constants, each tree as a functi
 what the runtime predicts, and `exp`, libm's algorithm written in the kernel crate, makes both
 the same on every platform and in the compiler (D17; `tests/equivalence.rs`,
 `tests/portable.rs`, `tests/tree_code.rs` and `tests/const_eval.rs` in `tabsmith-macros`).
-`examples/embedded-predict` builds two
-compiled models for a Cortex-M4F microcontroller (D14).
+An application depends on one crate, `tabsmith`, which re-exports the kernels as
+`tabsmith::embedded` and offers the macro as `tabsmith::model!`, whose code reaches the
+kernels there; its `runtime` feature adds `tabsmith::runtime`. `examples/embedded-predict`
+builds three compiled models, one of them imported from XGBoost through `tabsmith::model!`,
+for a Cortex-M4F microcontroller (D14).
 
 Rules over regions of inputs go through `tabsmith_runtime::audit` (D18): `tabsmith audit`,
 `Predictor::audit` and `model!(…, rule(…))` parse the same text, search boxes of features with
@@ -165,7 +168,7 @@ recipe 决定任务：`tabular-binary@0.1`、`tabular-multiclass@0.1` 或 `tabul
 
 运行时 crate 不依赖 Burn 或 Polars。`examples/predict-app` 是独立的 Cargo 项目，其依赖树可以证明这一点；`examples/wasm-predict` 把未经修改的运行时编译成 WebAssembly。4,096 行以上的批量最多用 16 个普通的 scoped 线程，线程数不影响预测和顺序。
 
-这些内核放在 `tabsmith-embedded` 中：一个不分配内存、没有任何依赖的 `no_std` crate，所有内核都是 `const fn`。`tabsmith-macros` 也调用它们：`model!(name, "path")` 在应用编译时用运行时校验模型包，并生成一个模块——模型的输入契约是类型，权重是常量，每棵树是嵌套 `if` 的函数，`predict` 的算术相同。因此编译进代码的模型与运行时的预测完全相同；`exp` 是写在内核 crate 里的 libm 算法，两者在所有平台上、在编译器里也相同（D17；见 `tabsmith-macros` 的 `tests/equivalence.rs`、`tests/portable.rs` 和 `tests/const_eval.rs`）。`examples/embedded-predict` 把两个模型编译进可在 Cortex-M4F 微控制器上运行的库（D14）。
+这些内核放在 `tabsmith-embedded` 中：一个不分配内存、没有任何依赖的 `no_std` crate，所有内核都是 `const fn`。`tabsmith-macros` 也调用它们：`model!(name, "path")` 在应用编译时用运行时校验模型包，并生成一个模块——模型的输入契约是类型，权重是常量，每棵树是嵌套 `if` 的函数，`predict` 的算术相同。因此编译进代码的模型与运行时的预测完全相同；`exp` 是写在内核 crate 里的 libm 算法，两者在所有平台上、在编译器里也相同（D17；见 `tabsmith-macros` 的 `tests/equivalence.rs`、`tests/portable.rs` 和 `tests/const_eval.rs`）。应用只需依赖 `tabsmith` 一个 crate：它把内核重新导出为 `tabsmith::embedded`，把宏提供为 `tabsmith::model!`，生成的代码经由前者调用内核；打开 `runtime` 特性后还有 `tabsmith::runtime`。`examples/embedded-predict` 把三个模型编译进可在 Cortex-M4F 微控制器上运行的库，其中一个是通过 `tabsmith::model!` 编译的、从 XGBoost 导入的模型（D14）。
 
 输入区域上的规则走 `tabsmith_runtime::audit`（D18）：`tabsmith audit`、`Predictor::audit` 和 `model!(…, rule(…))` 读同一种文本，用内核的界搜索特征盒子，每个反例都用 `predict_one` 确认，每个证明都用 `tabsmith_embedded::rules` 的 `const fn` 再走一遍，编译进代码的模型还把它交给编译器。
 

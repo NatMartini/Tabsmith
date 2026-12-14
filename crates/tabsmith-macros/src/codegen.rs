@@ -33,8 +33,11 @@ const TREE_CODE_MAX_DEPTH: usize = 64;
 /// says so.
 const RULE_CHECK_MAX_WORK: usize = 1_000_000;
 
-/// `name, "path"` with the options `kani`, `tree_code` or `tree_arrays`, and `rule(…)`.
+/// `name, "path"` with the options `kani`, `tree_code` or `tree_arrays`, and `rule(…)`, after
+/// an optional `@crate <path>;`.
 pub struct Args {
+    /// The path by which the generated code names tabsmith-embedded.
+    embedded: TokenStream,
     name: Ident,
     path: LitStr,
     kani: bool,
@@ -44,8 +47,35 @@ pub struct Args {
     rules: Vec<(proc_macro2::Span, String)>,
 }
 
+/// How the generated code names tabsmith-embedded unless the invocation says otherwise: the
+/// invoking crate then depends on it.
+fn default_embedded() -> TokenStream {
+    quote!(::tabsmith_embedded)
+}
+
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
+        // `@crate <path>;` before the arguments replaces `::tabsmith_embedded` in the generated
+        // code. It is an internal interface of the `tabsmith` crate, whose `model!` forwards
+        // here with `@crate $crate::embedded;` so that an application needs `tabsmith` alone;
+        // it is not part of the documented syntax. The tokens are kept as they are rather than
+        // parsed as a path, so that `$crate` reaches the generated code untouched and names
+        // the crate whose macro wrote it.
+        let embedded = if input.peek(syn::Token![@]) {
+            input.parse::<syn::Token![@]>()?;
+            input.parse::<syn::Token![crate]>()?;
+            let mut path = TokenStream::new();
+            while !input.is_empty() && !input.peek(syn::Token![;]) {
+                path.extend([input.parse::<proc_macro2::TokenTree>()?]);
+            }
+            if path.is_empty() {
+                return Err(input.error("expected a path after `@crate`"));
+            }
+            input.parse::<syn::Token![;]>()?;
+            path
+        } else {
+            default_embedded()
+        };
         let name: Ident = input.parse()?;
         input.parse::<syn::Token![,]>()?;
         let path: LitStr = input.parse()?;
@@ -76,6 +106,7 @@ impl Parse for Args {
             }
         }
         Ok(Args {
+            embedded,
             name,
             path,
             kani,
@@ -89,7 +120,9 @@ pub fn expand(args: &Args) -> syn::Result<TokenStream> {
     let fail = |msg: String| syn::Error::new(args.path.span(), msg);
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| fail("CARGO_MANIFEST_DIR is not set; build with cargo".into()))?;
     let dir = Path::new(&manifest_dir).join(args.path.value());
-    let compiled = Compiled::load(&dir, &args.path.value()).map_err(|e| fail(format!("Tabsmith bundle `{}`:\n{e}", args.path.value())))?;
+    let mut compiled =
+        Compiled::load(&dir, &args.path.value()).map_err(|e| fail(format!("Tabsmith bundle `{}`:\n{e}", args.path.value())))?;
+    compiled.embedded = args.embedded.clone();
     let tree_code = compiled
         .tree_code(args.tree_code)
         .map_err(|e| fail(format!("Tabsmith bundle `{}`:\n{e}", args.path.value())))?;
@@ -218,6 +251,9 @@ struct Compiled {
     domain: FeatureDomain,
     /// The loaded bundle, for rules.
     predictor: Predictor,
+    /// The path by which the generated code names tabsmith-embedded: `::tabsmith_embedded`,
+    /// or the one an `@crate` prefix gives.
+    embedded: TokenStream,
 }
 
 /// What the compiler will know about the model besides its weights: the depth of each
@@ -538,6 +574,7 @@ impl Compiled {
             expected,
             domain: FeatureDomain::of(t),
             predictor: predictor.clone(),
+            embedded: default_embedded(),
         })
     }
 
@@ -651,6 +688,7 @@ impl Compiled {
         let model_impl = self.model_impl();
         let proofs = if kani { self.proofs(name, tree_code) } else { quote!() };
         let (rules_code, rules_doc) = self.rules(rules);
+        let e = &self.embedded;
 
         let dropped = if self.dropped.is_empty() {
             String::new()
@@ -683,8 +721,8 @@ impl Compiled {
             #[doc = #module_doc]
             #[allow(clippy::all, clippy::pedantic, non_camel_case_types, non_snake_case, dead_code, unused_variables)]
             pub mod #name {
-                use ::tabsmith_embedded::kernels;
-                pub use ::tabsmith_embedded::{FieldInfo, FieldKind, FieldValue, InputError, SelfCheckError};
+                use #e::kernels;
+                pub use #e::{FieldInfo, FieldKind, FieldValue, InputError, SelfCheckError};
 
                 #(#track)*
 
@@ -798,7 +836,8 @@ impl Compiled {
         if proved.is_empty() {
             return (quote!(), String::new());
         }
-        let r = quote!(::tabsmith_embedded::rules);
+        let e = &self.embedded;
+        let r = quote!(#e::rules);
         let per_box = match &self.network {
             Network::Trees { feature, .. } => feature.len(),
             Network::Dense(layers) => layers.iter().map(|l| l.weight.len() + l.bias.len()).sum(),
@@ -865,7 +904,8 @@ impl Compiled {
 
     /// The constant that makes the compiler check one rule's proof.
     fn rule_check(&self, p: &Proved) -> TokenStream {
-        let r = quote!(::tabsmith_embedded::rules);
+        let e = &self.embedded;
+        let r = quote!(#e::rules);
         let steps = p.proof.steps.iter().map(|s| match *s {
             Step::Split { feature, threshold } => {
                 let (f, t) = (Literal::u32_unsuffixed(feature), f32_lit(threshold));
@@ -1138,9 +1178,10 @@ impl Compiled {
             }
             Output::Multiclass { .. } => quote!(),
         };
+        let e = &self.embedded;
         quote! {
             #[doc = #work_doc]
-            pub const WORST_CASE: ::tabsmith_embedded::Work = ::tabsmith_embedded::Work {
+            pub const WORST_CASE: #e::Work = #e::Work {
                 comparisons: #comparisons,
                 multiply_adds: #multiply_adds,
                 additions: #additions,
@@ -1175,10 +1216,11 @@ impl Compiled {
 
     /// `CONFORMAL`, and the interval or prediction set it gives a prediction.
     fn conformal(&self) -> TokenStream {
+        let e = &self.embedded;
         let value = match self.conformal {
             Some((alpha, quantile)) => {
                 let (a, q) = (f64_lit(alpha), f64_lit(quantile));
-                quote!(Some(::tabsmith_embedded::Conformal { alpha: #a, quantile: #q }))
+                quote!(Some(#e::Conformal { alpha: #a, quantile: #q }))
             }
             None => quote!(None),
         };
@@ -1234,20 +1276,21 @@ impl Compiled {
         };
         quote! {
             #[doc = #doc]
-            pub const CONFORMAL: Option<::tabsmith_embedded::Conformal> = #value;
+            pub const CONFORMAL: Option<#e::Conformal> = #value;
 
             #per_task
         }
     }
 
     fn model_impl(&self) -> TokenStream {
+        let e = &self.embedded;
         quote! {
             /// [`predict`] as a value: the unit struct implements `tabsmith_embedded::Model`, so
             /// code written against the trait takes this model or the runtime's `Predictor` alike.
             #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
             pub struct Model;
 
-            impl ::tabsmith_embedded::Model for Model {
+            impl #e::Model for Model {
                 type Input = Input;
                 type Prediction = Prediction;
                 type Error = InputError;
@@ -2476,6 +2519,69 @@ mod tests {
         let code = network.generate(&format_ident!("m"), true, false, &[]).to_string();
         assert_eq!(count(&code, "_is_its_walk "), 0);
         assert_eq!(count(&code, "any_row_of_any_box"), 0);
+    }
+
+    /// How often `name` occurs in `tokens` as an identifier: in the code, not in its literals
+    /// or documentation.
+    fn count_ident(tokens: TokenStream, name: &str) -> usize {
+        tokens
+            .into_iter()
+            .map(|t| match t {
+                proc_macro2::TokenTree::Ident(i) => usize::from(i == name),
+                proc_macro2::TokenTree::Group(g) => count_ident(g.stream(), name),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn an_at_crate_prefix_gives_the_path_and_changes_nothing_else() {
+        let args: Args = syn::parse2(quote!(@crate $crate::embedded; defects, "bundles/x", kani, tree_arrays)).unwrap();
+        assert_eq!(args.embedded.to_string(), quote!($crate::embedded).to_string());
+        assert_eq!(args.name, "defects");
+        assert_eq!(args.path.value(), "bundles/x");
+        assert!(args.kani);
+        assert_eq!(args.tree_code, Some(false));
+        let plain: Args = syn::parse2(quote!(defects, "bundles/x")).unwrap();
+        assert_eq!(plain.embedded.to_string(), default_embedded().to_string());
+        for broken in [
+            quote!(@crate; defects, "bundles/x"),
+            quote!(@crate ::somewhere defects, "bundles/x"),
+            quote!(@krate ::somewhere; defects, "bundles/x"),
+        ] {
+            assert!(syn::parse2::<Args>(broken.clone()).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn the_code_names_tabsmith_embedded_only_by_the_given_path() {
+        let bundles = FIXTURES
+            .into_iter()
+            .chain(["imported-xgboost-binary", "imported-lightgbm-multiclass"]);
+        for name in bundles {
+            let mut compiled = Compiled::load(&fixture(name), name).unwrap();
+            // Every part of the module: a rule and its check, a calibration, the proofs.
+            let rules = if name == "binary-gbdt" {
+                vec![
+                    compiled
+                        .prove("hours_in_service in 0..=1000, _ within 2 sd => probability <= 0.82")
+                        .unwrap(),
+                ]
+            } else {
+                Vec::new()
+            };
+            compiled.conformal = Some((0.1, 0.25));
+            for tree_code in [true, false] {
+                let generate = |c: &Compiled| c.generate(&format_ident!("m"), true, tree_code, &rules);
+                compiled.embedded = default_embedded();
+                let by_default = count_ident(generate(&compiled), "tabsmith_embedded");
+                assert!(by_default >= 7, "{name}: {by_default}");
+                compiled.embedded = quote!(crate::facade::embedded);
+                let code = generate(&compiled);
+                assert_eq!(count_ident(code.clone(), "tabsmith_embedded"), 0, "{name}");
+                assert_eq!(count_ident(code, "facade"), by_default, "{name}");
+            }
+        }
     }
 
     #[test]

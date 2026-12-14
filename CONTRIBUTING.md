@@ -30,7 +30,8 @@ reproduction, tests, and careful fixes are the most valuable contributions.
 ## Development setup
 
 1. Install Rust with [rustup](https://rustup.rs). The workspace needs Rust 1.95
-   or newer (Burn 0.22.1 requires it); `tabsmith-contracts` and `tabsmith-runtime`
+   or newer (Burn 0.22.1 requires it); the crates an application depends on (`tabsmith`,
+   `tabsmith-contracts`, `tabsmith-embedded`, `tabsmith-macros` and `tabsmith-runtime`)
    alone build with Rust 1.88.
 2. Clone the repository and build:
 
@@ -77,11 +78,11 @@ cargo test --manifest-path examples/wasm-predict/Cargo.toml
 cargo build --release --manifest-path examples/wasm-predict/Cargo.toml --target wasm32-unknown-unknown
 ```
 
-Models compiled into code (`tabsmith-macros`) build without the standard library. The
-`embedded` CI job builds `examples/embedded-predict`, also outside the workspace, for a
-Cortex-M4F and for WebAssembly. The Kani proofs in that crate run in the `kani` job, or
-locally on Linux or macOS (`cargo install --locked kani-verifier`, then `cargo kani` in
-`examples/embedded-predict`):
+Models compiled into code (`tabsmith::model!`, from `tabsmith-macros`) build without the
+standard library. The `embedded` CI job builds `examples/embedded-predict`, also outside the
+workspace, for a Cortex-M4F and for WebAssembly. The Kani proofs in that crate run in the
+`kani` job, or locally on Linux or macOS (`cargo install --locked kani-verifier`, then
+`cargo kani` in `examples/embedded-predict`):
 
 ```sh
 rustup target add thumbv7em-none-eabihf
@@ -97,7 +98,7 @@ cargo fmt --manifest-path examples/predict-app/Cargo.toml
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --features tabsmith-cli/gpu -- -D warnings   # GPU code, no GPU needed
 cargo clippy --manifest-path examples/predict-app/Cargo.toml --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p tabsmith-contracts -p tabsmith-embedded -p tabsmith-macros -p tabsmith-runtime -p tabsmith-workflow
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p tabsmith-contracts -p tabsmith-embedded -p tabsmith-macros -p tabsmith-runtime -p tabsmith-workflow -p tabsmith --features tabsmith/runtime
 ```
 
 Every workspace crate is compiled with `unsafe_code = "forbid"`; a change that needs
@@ -170,7 +171,7 @@ without any additional terms or conditions.
    `install.sh`, `install.ps1` and a `.sha256` file per archive. Tags with a
    `-` (for example `v0.2.0-rc.1`) become pre-releases.
 4. Publish the crates in dependency order: `tabsmith-contracts`, `tabsmith-embedded`,
-   `tabsmith-runtime`, `tabsmith-macros`, `tabsmith-workflow`, `tabsmith-cli`
+   `tabsmith-runtime`, `tabsmith-macros`, `tabsmith`, `tabsmith-workflow`, `tabsmith-cli`
    (`cargo publish -p <crate>`). Check first
    with `cargo package --list -p <crate>`; the packages contain only `src/`,
    the crate README and the license files (warnings about skipped tests and
@@ -205,7 +206,8 @@ nothing.
 ### 开发环境
 
 1. 用 [rustup](https://rustup.rs) 安装 Rust。整个 workspace 需要 Rust 1.95 或更新版本
-   （Burn 0.22.1 的要求）；单独构建 `tabsmith-contracts` 和 `tabsmith-runtime` 只需 Rust 1.88。
+   （Burn 0.22.1 的要求）；应用依赖的那几个 crate（`tabsmith`、`tabsmith-contracts`、`tabsmith-embedded`、
+   `tabsmith-macros` 和 `tabsmith-runtime`）单独构建只需 Rust 1.88。
 2. 克隆仓库并构建：`cargo build --workspace`。首次构建需要编译 Polars 和 Burn，耗时数分钟。
    调试构建会优化依赖（`opt-level = 2`），以免测试中的训练过慢。
 3. 在仓库中试用 CLI：`cargo run -p tabsmith-cli -- --help`。
@@ -236,6 +238,7 @@ cargo fmt --manifest-path examples/predict-app/Cargo.toml
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --features tabsmith-cli/gpu -- -D warnings   # GPU 代码，无需 GPU
 cargo clippy --manifest-path examples/predict-app/Cargo.toml --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p tabsmith-contracts -p tabsmith-embedded -p tabsmith-macros -p tabsmith-runtime -p tabsmith-workflow -p tabsmith --features tabsmith/runtime
 ```
 
 全部 workspace crate 都以 `unsafe_code = "forbid"` 编译。`examples/wasm-predict`（网页中的运行时）同样在
@@ -282,7 +285,7 @@ Tabsmith 采用 [MIT](LICENSE-MIT) 与 [Apache-2.0](LICENSE-APACHE) 双许可。
    再把 `CHANGELOG.md` 中 `Unreleased` 的条目移到新版本下并写上日期。
 3. 提交、打标签 `vX.Y.Z` 并推送标签。`.github/workflows/release.yml` 会为五个目标平台构建二进制，
    并发布 GitHub Release（附 `install.sh`、`install.ps1` 和每个压缩包的 `.sha256`）。带 `-` 的标签（如 `v0.2.0-rc.1`）会作为预发布。
-4. 按依赖顺序发布 crate：`tabsmith-contracts`、`tabsmith-embedded`、`tabsmith-runtime`、`tabsmith-macros`、`tabsmith-workflow`、`tabsmith-cli`（`cargo publish -p <crate>`）。
+4. 按依赖顺序发布 crate：`tabsmith-contracts`、`tabsmith-embedded`、`tabsmith-runtime`、`tabsmith-macros`、`tabsmith`、`tabsmith-workflow`、`tabsmith-cli`（`cargo publish -p <crate>`）。
    发布前可用 `cargo package --list -p <crate>` 检查；包中只含 `src/`、crate 的 README 和许可证文件（关于跳过测试和示例的警告属正常）。
 
 在 Windows 上，第 2 步提交之后，双击 `tools/publish.cmd` 就能完成第 3、4 步：检查仓库，显示清单并等你按回车，在本地打包并构建每个 crate，push，等这个提交的 CI 通过，打标签，发布。

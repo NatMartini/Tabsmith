@@ -90,8 +90,10 @@ macro_rules! bounds_hold {
                     }
                 }
 
+                // `sd` steps by 0.05 from an integer: proptest 1.12.0's float sampler can trip
+                // its own debug assertion on the range 0.05..8.0 (about once in 1,500 runs).
                 #[test]
-                fn the_rows_of_a_box_stay_inside_its_bounds(sd in 0.05f32..8.0, u in 0f32..1f32) {
+                fn the_rows_of_a_box_stay_inside_its_bounds(sd in (1u32..=160).prop_map(|k| k as f32 * 0.05), u in 0f32..1f32) {
                     let [lo, mut hi] = m::feature_box(sd);
                     // Shrink the category slots of the box too, so that some are fixed.
                     for j in 0..m::N_FEATURES {

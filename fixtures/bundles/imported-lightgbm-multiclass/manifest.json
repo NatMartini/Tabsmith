@@ -1,10 +1,10 @@
 {
   "bundle_format": 1,
-  "bundle_id": "b-6c6040726c4c4863",
+  "bundle_id": "b-f50a92257b800765",
   "name": "lightgbm-multiclass",
-  "created_at": "2026-11-07T01:53:21Z",
+  "created_at": "2026-11-09T00:19:42Z",
   "recipe": "tabular-binary@0.1",
-  "tabsmith_version": "0.4.0",
+  "tabsmith_version": "0.5.0",
   "provenance": {
     "run_id": "import",
     "candidate": "lightgbm",
@@ -14,7 +14,7 @@
     "config_hash": "08ee46a28bf62f1a240b7c65abb3e957ecb65fb92f6d784fb2457d7b482fbca9"
   },
   "runtime": {
-    "min_runtime_version": "0.4.0",
+    "min_runtime_version": "0.5.0",
     "transform_version": "tabsmith.std-tabular.v2",
     "model_format": "tabsmith.trees.v1",
     "devices": [

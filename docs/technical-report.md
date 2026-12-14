@@ -74,7 +74,7 @@ four reasons:
    on the CPU. An analysis of two sources of GPU nondeterminism in the Burn/CubeCL stack
    (timing-based autotuning, and implicit TF32 tensor-core arithmetic) and the policy
    adopted for each (§4).
-3. **A deterministic histogram GBDT** in about 600 lines of safe Rust. It shares
+3. **A deterministic histogram GBDT** in about 1,700 lines of safe Rust. It shares
    checkpointing and exact resume with the neural candidates, and its model format the
    runtime executes with zero numerical difference (§5).
 4. **A verification-first runtime** (§6) and an evaluation against scikit-learn
@@ -84,13 +84,13 @@ four reasons:
    the runtime's arithmetic, so it predicts the same bits as the runtime, on every platform;
    tests check this on nine bundles and three platforms.
 6. **Models imported with the library's arithmetic** (§6.4). XGBoost models become bundles
-   whose margins are XGBoost's bit for bit, the C library's `logf` in the starting margin
-   included; LightGBM models come within a bound the import reports, and a missing value that
-   no imputation reproduces is refused.
+   whose margins are, bit for bit, those XGBoost computes on Linux, glibc's `logf` in the
+   starting margin included; LightGBM models come within a bound the import reports, and a
+   missing value that no imputation reproduces is refused.
 
 ### Scope
 
-Release 0.4 covers supervised learning on one table: binary classification, multiclass
+Release 0.5 covers supervised learning on one table: binary classification, multiclass
 classification and regression. It trains three candidate families (a linear model, a
 small multilayer perceptron, and gradient-boosted trees) on the CPU, and optionally the
 networks on a GPU. It is aimed at datasets that fit in memory (thousands to millions of
@@ -109,17 +109,18 @@ outside Rust's type system, which is the gap `model!` closes (Section 6.1).
 
 ## 2. System overview
 
-The code base is a Cargo workspace of six crates (about 20,300 lines of Rust, plus
-about 3,300 lines of integration tests):
+The code base is a Cargo workspace of seven crates (about 32,300 lines of Rust, plus
+about 5,600 lines of integration tests):
 
 | Crate | Role | Depends on |
 |---|---|---|
 | `tabsmith-contracts` | Every record that crosses a stage boundary, with its format version; configuration; errors; file hashing | serde, serde_json, toml, thiserror, sha2 |
 | `tabsmith-embedded` | The numeric kernels, `no_std`, allocation-free and `const`, shared by the runtime and by compiled models | nothing |
 | `tabsmith-runtime` | Loading and verifying bundles; the transform; model execution; `Predictor` | contracts, embedded, safetensors |
-| `tabsmith-macros` | `model!`: a bundle compiled into a Rust module while the application builds | contracts, runtime, syn, quote |
-| `tabsmith-workflow` | Data (Polars), splits, fitting, training (Burn), evaluation, bundles, reports | contracts, runtime, Burn, Polars |
-| `tabsmith-cli` | The `tabsmith` binary, including `train`, `predict` and an HTTP `serve` | workflow |
+| `tabsmith-macros` | `model!`: a bundle compiled into a Rust module while the application builds | contracts, embedded, runtime, syn, quote |
+| `tabsmith` | The one crate an application adds: `tabsmith::model!` and the kernels it calls, and with the `runtime` feature the runtime | embedded, macros, runtime (optional) |
+| `tabsmith-workflow` | Data (Polars), splits, fitting, training (Burn), evaluation, bundles, imports, reports | contracts, embedded, runtime, Burn, Polars |
+| `tabsmith-cli` | The `tabsmith` binary, including `train`, `import`, `predict` and an HTTP `serve` | workflow |
 
 A project moves through content-addressed stages:
 
@@ -397,7 +398,8 @@ Rust caller would see it.
 
 Loading a bundle at run time needs a file system, an allocator and the standard library.
 It also checks an application against the model's input contract only when the
-application runs. `tabsmith-macros` removes all of these needs.
+application runs. `tabsmith-macros` removes all of these needs. An application gets its macro
+from the `tabsmith` crate, with the kernels the generated code calls, as `tabsmith::model!`.
 `model!(defects, "bundles/run-003")` runs while the application compiles. It loads the
 bundle with `Predictor::load`, so it verifies everything listed above, and a broken or
 edited bundle is a compile error. It then generates a module with:
@@ -470,10 +472,11 @@ IEEE 754 leaves the sign of a NaN from an invalid operation to the processor, an
 ARM. Every kernel that can return a NaN now returns the same quiet NaN, so the claim of
 identical bits holds for NaN results too (`reports/const/`).
 
-`examples/embedded-predict` compiles two bundles into a `no_std` library, without
-`unsafe` code, that builds for a Cortex-M4F (`thumbv7em-none-eabihf`) and for
-WebAssembly. With `model!(…, kani)` the input types derive `kani::Arbitrary`, and the
-Kani model checker [13] proves that prediction never panics, for every input. The
+`examples/embedded-predict` compiles three bundles, two that Tabsmith trained and one
+imported from XGBoost (§6.4), into a `no_std` library, without `unsafe` code, that builds
+for a Cortex-M4F (`thumbv7em-none-eabihf`) and for WebAssembly. With `model!(…, kani)` the
+input types derive `kani::Arbitrary`, and the Kani model checker [13] proves that
+prediction never panics, for every input. The
 proof goes stage by stage. `predict` is `decode(outputs(features(input)?))`, and each
 stage is proved total for every value of its argument type, a superset of what the
 stage before it returns. Rust's own checks stay on: overflow, division by zero and
@@ -519,10 +522,11 @@ the last place off, a strict comparison in the range, and the NaN rule of 0.4.0,
 that the generated proofs cannot pass by checking nothing. Writing link 4's assumption
 down found a bug: the documentation said that a NaN bound lets a feature be NaN, and in
 0.4.0 a NaN lower bound did not. A box with `lo` NaN and `hi` below a threshold reached no
-leaf, while a NaN row goes right at every split. All 69 harnesses of the example (nine that
-it never panics, 56 for the trees in both forms, four that must fail) pass with Kani 0.68
-(CBMC 6.11) in one plain `cargo kani`, in 459 s and under 1.8 GB each; the three lemmas run
-apart (`reports/kani/`).
+leaf, while a NaN row goes right at every split. All 112 harnesses of the example pass with
+Kani 0.68 (CBMC 6.11) in one plain `cargo kani`, in 415 s and under 1.8 GB each: 12 that it
+never panics, 56 for the trained trees in both forms, 40 for the 20 trees imported from
+XGBoost, and four that must fail. The three lemmas run apart. `reports/kani/` holds the run of
+the first 69, before the imported model joined the example.
 
 **What else the compiler knows.** Proving the absence of panics is the floor. The
 generated module also carries properties of the model's values, computed by rustc's
@@ -580,6 +584,10 @@ nothing else):
   deviation in the bundle's transform, and the share of unseen categories, and lists
   the fields that moved (`GET /stats`). It needs nothing the bundle does not already
   carry.
+
+A bundle imported from XGBoost or LightGBM (§6.4) has no validation split and no training
+statistics. It carries no `conformal.json` or `importance.json`, and for it `GET /stats` gives
+the raw mean and spread of each input and reports no drift.
 
 ### 6.3 Rules over regions of inputs
 
@@ -798,7 +806,7 @@ from 49 to 32 ms.
 
 ### 7.4 Robustness
 
-The workspace has 305 tests and 15 doctests. They include property tests (proptest) that
+The workspace has 318 tests and 17 doctests. They include property tests (proptest) that
 check these invariants on random inputs:
 - predictions are total and independent of batch composition;
 - a compiled model and the runtime return the same bits, and refuse the same records;
@@ -838,8 +846,8 @@ execute.
   models compute `exp` with libm's algorithm in the kernel crate, and CI checks the prediction hashes of nine bundles on
   three platforms (§6.1). Training is not yet. Its guarantees are stated and tested per
   platform (OS, architecture, engine), and resuming a run on another platform is
-  refused. The quick-start problem was trained on one machine under Windows 11 and
-  under Linux (WSL2):
+  refused. The synthetic machine-defect problem of the README was trained on one machine
+  under Windows 11 and under Linux (WSL2):
   - the gradient-boosted trees came out bit-identical (same SHA-256);
   - the two networks did not, and their test ROC AUC differs in the fifth decimal
     (0.8249 against 0.8250).
@@ -856,7 +864,10 @@ execute.
   cover the models of `examples/embedded-predict`, not every bundle, until a user runs
   `cargo kani` on their own. A walk proof grows with the whole ensemble, because the walk
   indexes the arrays of every tree: about 7 s and 1.3 GB per tree at 854 nodes and 32 s
-  and 5.7 GB at 3,610, so a model of tens of thousands of nodes takes hours. Kani does not run on Windows; the
+  and 5.7 GB at 3,610. No model above 3,610 nodes has been proved. By that trend, each walk
+  proof of the README's model of 300 trees and 28,240 nodes would take about 4 minutes and
+  over 40 GB of memory, about 20 hours in all; `cargo kani --harness` splits the time, not
+  the memory of one proof. Kani does not run on Windows; the
   proofs ran on Linux and run in CI, except tabsmith-embedded's rounding lemmas, which do
   not depend on the code and take about 10 minutes.
 - **Rules.** A rule's "every input" is every input `predict` accepts, realistic or not:
@@ -872,7 +883,7 @@ execute.
   every walk, bound and proof and the rule engine's boxes. LightGBM is within a bound, not bit
   for bit, since the format's leaves are f32; categorical splits, other links and random forests
   are refused. An imported bundle carries no training statistics, so rules cannot use `within k
-  sd`.
+  sd`, `--stability` is refused, and `serve` reports no drift.
 - **Tasks.** Ranking and survival targets are outside 0.1; the task enums are where
   they would go. A chronological split exists (`--time`); rolling validation over
   several time windows does not.

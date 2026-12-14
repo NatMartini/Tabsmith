@@ -46,8 +46,10 @@ arithmetic. That is why a compiled model predicts exactly what the runtime predi
   prediction) and the `Model` trait, implemented by `tabsmith-runtime`'s `Predictor`
   and by every compiled model.
 
-Applications normally use it through `tabsmith-macros`, which needs this crate as a
-dependency of the crate that invokes `model!`.
+Applications normally use it through [`tabsmith`](https://crates.io/crates/tabsmith), which
+re-exports it as `tabsmith::embedded`: the code that `tabsmith::model!` generates reaches it
+there, so the application adds no other dependency. A crate that calls
+`tabsmith_macros::model!` instead depends on this crate itself.
 
 Minimum supported Rust version: 1.88.
 
@@ -58,6 +60,7 @@ Tabsmith 模型算术的 `no_std` 实现：点积与全连接层、树集成遍�
 对所有 2^32 个 f32 输入和 32 亿个随机 f64 都与 libm 逐位相同。每个内核都是 `const fn`，编译器可以在编译时运行模型并得到相同的位；不分配内存、不依赖 `std`、没有 `unsafe`，也没有任何依赖。
 `rules` 是规则证明的 `const fn` 检查器（切分盒子时保持类别独热、判断盒子是否为空、沿证明的切分走一遍、按 `decode` 的方式读取输出界），编译器用它复查 `model!(…, rule(…))` 的证明。
 `Trees::outputs_in_f32` 按 XGBoost 的方式在 `f32` 中按树序相加叶子（起点是舍入到 `f32` 的起始值），`bounds_in_f32` 给出它的界；`tabsmith import` 导入的 XGBoost 模型在模型包里声明这一点，因此逐位给出 XGBoost 的 margin。
+应用通常通过 `tabsmith` crate 使用它：`tabsmith` 把它重新导出为 `tabsmith::embedded`，`tabsmith::model!` 生成的代码经由这里调用内核，应用不需要别的依赖；直接调用 `tabsmith_macros::model!` 的 crate 则要自己依赖本 crate。
 
 ## License
 

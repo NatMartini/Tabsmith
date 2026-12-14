@@ -3,12 +3,15 @@ name = "embedded-predict"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Tabsmith models compiled into no_std Rust: a library that builds for a Cortex-M microcontroller, with Kani proofs."
+description = "Tabsmith models compiled into no_std Rust, one of them imported from XGBoost: a library that builds for a Cortex-M microcontroller, with Kani proofs."
 
 # Standalone on purpose (not a workspace member), like predict-app.
 [workspace]
 
 [dependencies]
+# `tabsmith::model!`, all an application needs: the imported XGBoost model.
+tabsmith = { path = "../../crates/tabsmith" }
+# `tabsmith_macros::model!` and the crate its code names: the three other modules.
 tabsmith-macros = { path = "../../crates/tabsmith-macros" }
 tabsmith-embedded = { path = "../../crates/tabsmith-embedded" }
 

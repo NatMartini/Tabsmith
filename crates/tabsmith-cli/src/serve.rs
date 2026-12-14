@@ -3,7 +3,9 @@
 //!   GET  /health    {"status":"ok","bundle_id":...}
 //!   GET  /schema    input and output schema of the active bundle
 //!   GET  /stats     the inputs predicted since the bundle was loaded, against the
-//!                   training statistics the bundle carries (drift monitoring)
+//!                   training statistics the bundle carries (drift monitoring); an
+//!                   imported bundle has none, so it shows the inputs' own mean and
+//!                   spread and no drift
 //!   POST /predict   one record (object), several (array) or {"records": [...]}
 //!   POST /reload    {"bundle": "<dir>"} — only with --allow-reload, and only for a
 //!                   bundle in the same folder as the served one; the new bundle
@@ -27,7 +29,9 @@ use tiny_http::{Header, Method, Request, Response, Server};
 /// What the server has seen since its bundle was loaded, field by field, against the
 /// training statistics in the bundle's transform. A numeric field is tracked as its
 /// standardised value `z = (x − mean) / std`, which was 0 ± 1 on the training rows; a
-/// categorical field as the share of values never seen in training.
+/// categorical field as the share of values never seen in training. A numeric field also
+/// keeps the mean and spread of its values as they came, which is all there is to report
+/// for a bundle without training statistics (an imported one).
 #[derive(Default)]
 struct Monitor {
     requests: u64,
@@ -53,8 +57,42 @@ enum Outputs {
 }
 
 enum FieldStats {
-    Numeric { count: u64, missing: u64, sum_z: f64, sum_z2: f64 },
-    Categorical { count: u64, missing: u64, unseen: u64 },
+    Numeric {
+        count: u64,
+        missing: u64,
+        sum_z: f64,
+        sum_z2: f64,
+        raw: Running,
+    },
+    Categorical {
+        count: u64,
+        missing: u64,
+        unseen: u64,
+    },
+}
+
+/// The mean and standard deviation of the values as they came, updated one value at a
+/// time (Welford). Raw values can be large and close together, where `Σx²/n − mean²`
+/// would cancel to noise; `z` is near 0 ± 1, so its plain sums are enough.
+#[derive(Default)]
+struct Running {
+    n: u64,
+    mean: f64,
+    m2: f64,
+}
+
+impl Running {
+    fn push(&mut self, x: f64) {
+        self.n += 1;
+        let d = x - self.mean;
+        self.mean += d / self.n as f64;
+        self.m2 += d * (x - self.mean);
+    }
+
+    /// `None` before the first value. The deviation divides by `n`, as `std_z` does.
+    fn mean_std(&self) -> Option<(f64, f64)> {
+        (self.n > 0).then(|| (self.mean, (self.m2 / self.n as f64).max(0.0).sqrt()))
+    }
 }
 
 impl Monitor {
@@ -69,6 +107,7 @@ impl Monitor {
                     missing: 0,
                     sum_z: 0.0,
                     sum_z2: 0.0,
+                    raw: Running::default(),
                 },
                 FeatureTransform::Categorical { .. } => FieldStats::Categorical {
                     count: 0,
@@ -85,6 +124,7 @@ impl Monitor {
                             missing,
                             sum_z,
                             sum_z2,
+                            raw,
                         },
                     ) => {
                         *count += 1;
@@ -98,6 +138,7 @@ impl Monitor {
                                 let z = (x - mean) / std;
                                 *sum_z += z;
                                 *sum_z2 += z * z;
+                                raw.push(x);
                             }
                             None => *missing += 1,
                         }
@@ -163,17 +204,31 @@ impl Monitor {
     /// moved clearly away from the training rows: the mean of `z` further than 0.5
     /// from 0, its standard deviation outside 0.5 to 2, or more than 5 % of the
     /// categorical values unseen in training. These are signals to look at the data,
-    /// not a verdict on the model.
-    fn report(&self, bundle_id: &str) -> serde_json::Value {
+    /// not a verdict on the model. A bundle without training statistics (an imported
+    /// one: `has_statistics` is false) has nothing to measure against. Its numeric fields
+    /// show the mean and standard deviation of the values as they came, no field is
+    /// listed under `drift`, and `note` says why.
+    fn report(&self, bundle_id: &str, has_statistics: bool) -> serde_json::Value {
         let mut fields = serde_json::Map::new();
         let mut drift = Vec::new();
         for (name, s) in &self.fields {
             let v = match s {
+                FieldStats::Numeric { count, missing, raw, .. } if !has_statistics => {
+                    let (mean, std) = raw.mean_std().unzip();
+                    serde_json::json!({
+                        "kind": "numeric",
+                        "count": count,
+                        "missing": missing,
+                        "mean": mean,
+                        "std": std,
+                    })
+                }
                 FieldStats::Numeric {
                     count,
                     missing,
                     sum_z,
                     sum_z2,
+                    ..
                 } => {
                     let n = (count - missing) as f64;
                     let (mean_z, std_z) = if n > 0.0 {
@@ -195,7 +250,7 @@ impl Monitor {
                 }
                 FieldStats::Categorical { count, missing, unseen } => {
                     let rate = if *count > 0 { *unseen as f64 / *count as f64 } else { 0.0 };
-                    if rate > 0.05 {
+                    if has_statistics && rate > 0.05 {
                         drift.push(name.clone());
                     }
                     serde_json::json!({
@@ -222,7 +277,7 @@ impl Monitor {
             Outputs::Multiclass(counts) => serde_json::json!({ "labels": counts }),
             Outputs::Regression { sum } => serde_json::json!({ "mean_value": sum / n }),
         };
-        serde_json::json!({
+        let mut report = serde_json::json!({
             "bundle_id": bundle_id,
             "requests": self.requests,
             "records": self.records,
@@ -230,7 +285,11 @@ impl Monitor {
             "outputs": outputs,
             "drift": drift,
             "rule": "numeric: |mean_z| > 0.5 or std_z outside 0.5..2; categorical: more than 5 % unseen",
-        })
+        });
+        if !has_statistics {
+            report["note"] = "imported bundle: no training statistics, no drift".into();
+        }
+        report
     }
 }
 
@@ -318,7 +377,11 @@ fn handle_request(mut req: Request, handle: &PredictorHandle, monitor: &Mutex<Mo
         }
         (Method::Get, "/stats") => {
             let p = handle.current();
-            let report = monitor.lock().unwrap_or_else(|e| e.into_inner()).report(p.bundle_id());
+            let has_statistics = p.bundle().transform.has_statistics();
+            let report = monitor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .report(p.bundle_id(), has_statistics);
             (200, report)
         }
         (Method::Get, "/schema") => {
@@ -340,7 +403,7 @@ fn handle_request(mut req: Request, handle: &PredictorHandle, monitor: &Mutex<Mo
             let root = reload_root.expect("checked by the guard");
             match read_json(&mut req).and_then(|v| reload(handle, root, &v)) {
                 Ok(v) => {
-                    // A new bundle has its own training statistics: start over.
+                    // A new bundle has its own training statistics, or none: start over.
                     if v["active_bundle_id"] != v["previous_bundle_id"] {
                         *monitor.lock().unwrap_or_else(|e| e.into_inner()) = Monitor::default();
                     }

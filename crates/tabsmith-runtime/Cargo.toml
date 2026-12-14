@@ -1,6 +1,6 @@
 [package]
 name = "tabsmith-runtime"
-description = "Lightweight Tabsmith prediction runtime: bundle verification, frozen preprocessing, model execution."
+description = "Lightweight runtime that loads, verifies and runs Tabsmith model bundles, trained by Tabsmith or imported from XGBoost or LightGBM, natively or in WebAssembly; the `tabsmith` crate re-exports it with its `runtime` feature."
 version.workspace = true
 edition.workspace = true
 # Lower than the workspace minimum: applications that only load bundles do not pay
@@ -11,8 +11,8 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 readme = "README.md"
-keywords = ["machine-learning", "inference", "tabular", "classification", "prediction"]
-categories = ["science"]
+keywords = ["inference", "xgboost", "lightgbm", "wasm", "machine-learning"]
+categories = ["artificial-intelligence", "science", "wasm"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [dependencies]

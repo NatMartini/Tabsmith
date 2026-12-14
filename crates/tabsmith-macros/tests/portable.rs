@@ -4,7 +4,9 @@
 //! Linux x86_64, macOS arm64 and Windows x86_64.
 //!
 //! It holds because a prediction is plain IEEE 754 arithmetic in a fixed order, with
-//! `exp` from `libm` (pure Rust) instead of the platform's C library.
+//! tabsmith-embedded's own `exp` instead of the platform's C library: `kernels::exp` is
+//! libm's algorithm, ported operation for operation, and the `libm` crate is only the
+//! reference its tests compare against.
 
 mod sample;
 

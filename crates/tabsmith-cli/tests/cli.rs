@@ -485,7 +485,7 @@ fn one_command_train_and_retrain() {
     fails(dir, &["train", "--target", "defect"], "E_CONFIG_INVALID", 2);
 }
 
-/// Minimal HTTP/1.1 client for the serve test: returns (status, JSON body).
+/// Minimal HTTP/1.1 client for the serve tests: returns (status, JSON body).
 fn http(addr: &str, method: &str, path: &str, body: &str) -> (u16, serde_json::Value) {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(addr).unwrap();
@@ -502,28 +502,25 @@ fn http(addr: &str, method: &str, path: &str, body: &str) -> (u16, serde_json::V
     (status, serde_json::from_str(json).unwrap_or(serde_json::Value::Null))
 }
 
-/// `tabsmith serve`: predictions over HTTP equal `tabsmith predict`; errors are
-/// structured; /reload swaps bundles only when they pass their self-check.
-#[test]
-fn serve_predicts_over_http() {
-    use std::io::BufRead;
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = new_project(tmp.path(), "srv", 1200);
-    let run = json(&dir, &args(&["run", "--candidates", "linear"], &QUICK));
-    let id = run["result"]["runs"][0]["run_id"].as_str().unwrap().to_string();
-    ok(&dir, &["bundle", "build", "--run", &id, "--allow-unevaluated"]);
-    // The server dies with the test, even when an assertion fails first.
-    struct KillOnDrop(std::process::Child);
-    impl Drop for KillOnDrop {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
+/// A `tabsmith serve` process. It dies with the test, even when an assertion fails first.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
+}
+
+/// Starts `tabsmith serve --port 0` in `dir` with `extra` arguments: the server and the
+/// address it listens on.
+fn serve(dir: &Path, extra: &[&str]) -> (KillOnDrop, String) {
+    use std::io::BufRead;
     let mut child = KillOnDrop(
         Command::new(BIN)
-            .current_dir(&dir)
-            .args(["serve", "--port", "0", "--allow-reload"])
+            .current_dir(dir)
+            .args(["serve", "--port", "0"])
+            .args(extra)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -538,6 +535,19 @@ fn serve_predicts_over_http() {
         .strip_prefix("listening on http://")
         .unwrap_or_else(|| panic!("{first}"))
         .to_string();
+    (child, addr)
+}
+
+/// `tabsmith serve`: predictions over HTTP equal `tabsmith predict`; errors are
+/// structured; /reload swaps bundles only when they pass their self-check.
+#[test]
+fn serve_predicts_over_http() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = new_project(tmp.path(), "srv", 1200);
+    let run = json(&dir, &args(&["run", "--candidates", "linear"], &QUICK));
+    let id = run["result"]["runs"][0]["run_id"].as_str().unwrap().to_string();
+    ok(&dir, &["bundle", "build", "--run", &id, "--allow-unevaluated"]);
+    let (child, addr) = serve(&dir, &["--allow-reload"]);
     let (code, health) = http(&addr, "GET", "/health", "");
     assert_eq!(code, 200);
     assert!(health["bundle_id"].as_str().unwrap().starts_with("b-"));
@@ -570,6 +580,7 @@ fn serve_predicts_over_http() {
     let unseen_in_examples = stats["fields"]["line"]["unseen"].as_u64().unwrap();
     assert!(unseen_in_examples <= 1, "{stats}");
     assert!(stats["outputs"]["mean_probability"].as_f64().is_some(), "{stats}");
+    assert!(stats.get("note").is_none(), "a trained bundle has training statistics: {stats}");
     // A value never seen in training counts as unseen for the categorical field.
     let mut odd = records["records"][0].clone();
     odd["line"] = serde_json::Value::String("Z9".into());
@@ -595,6 +606,49 @@ fn serve_predicts_over_http() {
     assert_eq!(code, 200, "a bundle in the bundle folder can be reloaded: {same}");
     let (_, still) = http(&addr, "GET", "/health", "");
     assert_eq!(still["bundle_id"], health["bundle_id"], "a failed reload keeps the old bundle");
+    drop(child);
+}
+
+/// `tabsmith serve` on an imported bundle, which has no training statistics: /stats shows
+/// the mean and spread of the inputs as they came, lists no field under `drift`, and says why.
+#[test]
+fn serve_measures_no_drift_without_training_statistics() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bundle = fixture("imported-xgboost-binary");
+    let (child, addr) = serve(tmp.path(), &["--bundle", &bundle]);
+    let note = "imported bundle: no training statistics, no drift";
+    let (code, stats) = http(&addr, "GET", "/stats", "");
+    assert_eq!(code, 200, "{stats}");
+    assert_eq!(stats["note"], note, "{stats}");
+    // The bundle's own examples: one of them leaves every field but two missing.
+    let examples: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(format!("{bundle}/examples/input.json")).unwrap()).unwrap();
+    let records = examples["records"].as_array().unwrap();
+    let (code, out) = http(&addr, "POST", "/predict", &serde_json::json!({ "records": records }).to_string());
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["predictions"].as_array().unwrap().len(), records.len());
+    let (code, stats) = http(&addr, "GET", "/stats", "");
+    assert_eq!(code, 200, "{stats}");
+    assert_eq!(stats["records"], records.len());
+    assert_eq!(stats["drift"], serde_json::json!([]), "{stats}");
+    assert_eq!(stats["note"], note, "{stats}");
+    let fields = stats["fields"].as_object().unwrap();
+    assert_eq!(fields.len(), 15, "{stats}");
+    for (name, f) in fields {
+        assert_eq!(f["kind"], "numeric", "{name}: {f}");
+        assert!(f.get("mean_z").is_none() && f.get("std_z").is_none(), "{name}: {f}");
+        // The values as they came: their mean, and the deviation that divides by n.
+        let xs: Vec<f64> = records.iter().filter_map(|r| r[name.as_str()].as_f64()).collect();
+        assert_eq!(f["count"], records.len(), "{name}: {f}");
+        assert_eq!(f["missing"], records.len() - xs.len(), "{name}: {f}");
+        let mean = xs.iter().sum::<f64>() / xs.len() as f64;
+        let std = (xs.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / xs.len() as f64).sqrt();
+        let close = |got: &serde_json::Value, want: f64| got.as_f64().is_some_and(|g| (g - want).abs() <= 1e-9 * want.abs().max(1.0));
+        assert!(
+            close(&f["mean"], mean) && close(&f["std"], std),
+            "{name}: {f}, expected mean {mean}, std {std}"
+        );
+    }
     drop(child);
 }
 

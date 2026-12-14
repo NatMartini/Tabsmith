@@ -1,14 +1,14 @@
 //! Lightweight Tabsmith prediction runtime.
 //!
-//! Depends only on `tabsmith-contracts`, `serde`, `serde_json` and `safetensors`:
-//! no training engine, no data query engine, no Python.
+//! Depends only on `tabsmith-contracts`, `tabsmith-embedded`, `serde`, `serde_json` and
+//! `safetensors`: no training engine, no data query engine, no Python.
 //!
 //! ```no_run
 //! use tabsmith_runtime::{LoadOptions, Predictor, Record};
 //!
 //! // A bundle built by `tabsmith train` (here from the synthetic sample data).
 //! let predictor = Predictor::load("bundles/run-002", LoadOptions::cpu())?;
-//! // Every input field of the bundle is required (see its input.schema.json, or
+//! // Every field the model uses is required (see the bundle's input.schema.json, or
 //! // complete records in examples/input.json); `None` is a missing value, imputed
 //! // as in training.
 //! let record = Record::new()

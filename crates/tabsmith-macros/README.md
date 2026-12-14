@@ -4,10 +4,15 @@ Compiles a [Tabsmith](https://github.com/NatMartini/Tabsmith) model bundle into 
 while your crate builds. You get a typed interface, and inference that runs without the
 standard library: on a server, in WebAssembly, or on a microcontroller.
 
+Most applications depend on [`tabsmith`](https://crates.io/crates/tabsmith) alone
+(`cargo add tabsmith`) and write `tabsmith::model!`: the same macro, with the same options,
+whose code reaches the kernels through `tabsmith::embedded`. To use this crate directly,
+depend on it and on the kernels:
+
 ```toml
 [dependencies]
-tabsmith-macros = "0.4"
-tabsmith-embedded = "0.4"   # the kernels the generated code calls (no_std)
+tabsmith-macros = "0.5"
+tabsmith-embedded = "0.5"   # the kernels the generated code calls (no_std)
 ```
 
 ```rust
@@ -57,9 +62,11 @@ When the crate compiles, `model!`:
 A network calls the kernels of
 [`tabsmith-embedded`](https://crates.io/crates/tabsmith-embedded), the same functions
 `tabsmith-runtime` calls, and generated trees repeat the arithmetic of the trees' kernel.
-`exp` comes from a pure-Rust math library instead of the platform's C library. So a
-compiled model and the runtime return identical predictions, and so do Linux, Windows,
-macOS, WebAssembly and a Cortex-M microcontroller. The tests of this crate check this on
+`exp` is not the platform C library's: tabsmith-embedded ports libm's algorithm operation for
+operation, with libm's bits for every `f32` input, and uses libm only as the reference its tests
+compare against. So a compiled model and the runtime return
+identical predictions, and so do Linux, Windows, macOS, WebAssembly and a Cortex-M
+microcontroller. The tests of this crate check this on
 nine bundles (every task and model kind, two of them imported from XGBoost and LightGBM) and on thousands of random records each,
 including missing values, unseen categories, NaN, infinity and wrong types. A record that
 one of them refuses, the other refuses too. A portability test compares the hash of 20,000
@@ -179,19 +186,24 @@ two more per tree, which link the compiled model to the runtime and to its bound
 Trees kept as arrays get their code inside the proofs only, as the link between the walk
 and its range. `cargo kani` runs every harness. A range proof takes about 5 s whatever the
 model's size; a walk proof grows with the whole ensemble, about 7 s and 1.3 GB per tree at
-854 nodes and 32 s and 5.7 GB at 3,610, so for a model of tens of thousands of nodes run a
-subset with `cargo kani --harness <name>`. The crate that invokes `model!` should declare the cfg:
+854 nodes and 32 s and 5.7 GB at 3,610. No model above 3,610 nodes has been proved yet; by
+that trend, a walk proof in an ensemble of 28,240 nodes would take about 4 minutes and over
+40 GB of memory.
+`cargo kani --harness <name>` runs a subset, which splits the time but not the memory of one
+proof. The crate that invokes `model!` should declare the cfg:
 
 ```toml
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 ```
 
-`examples/embedded-predict` in the repository shows the recommended Kani settings, and
-`reports/kani/` the results: 69 proofs in 459 s, each under 1.8 GB of memory, among them
-two per tree, about 7 s and 5 s each, and four that must fail. With trees as code, totality
-of all 14 trees of the example takes one proof, 4.8 s and 104 MB. As arrays, that proof does
-not fit in 14 GB, so `tree_arrays` proves one walk at a time.
+`examples/embedded-predict` in the repository shows the recommended Kani settings. Its 112
+proofs, for two models Tabsmith trained and one imported from XGBoost, pass in 415 s, each
+under 1.8 GB of memory. Among them are two per tree, about 7 s and 5 s each for the trained
+model's 14 trees and under 3 s for the imported model's 20, and four that must fail
+(`reports/kani/` has the measurements of the first 69). With trees as code, totality of all 14
+trees of the trained model takes one proof, 4.8 s and 104 MB. As arrays, that proof does not
+fit in 14 GB, so `tree_arrays` proves one walk at a time.
 
 Minimum supported Rust version: 1.88.
 
@@ -200,10 +212,11 @@ Minimum supported Rust version: 1.88.
 `model!` 在编译期读取并校验 Tabsmith 模型包（与运行时完全相同的校验），把模型的输入输出契约生成为 Rust
 类型：字段写错、类别写错、模型文件被改动都会变成编译错误。权重被生成为常量，每棵树被生成为嵌套 `if` 的 `const fn`，
 推理不分配内存、不依赖 `std`，可以运行在服务器、WebAssembly 和微控制器上；网络调用和运行时同一套内核，树重复同样的算术，
-预测结果与运行时逐位相同，在所有平台上也逐位相同。生成代码在真实模型上比遍历数组快 2 到 2.8 倍，在 Cortex-M4F 上少占三分之一 flash，
+`exp` 也不用平台 C 库的，而是 tabsmith-embedded 逐个运算移植的 libm 算法（libm 只是测试对照的参考），所以预测结果与运行时逐位相同，在所有平台上也逐位相同。生成代码在真实模型上比遍历数组快 2 到 2.8 倍，在 Cortex-M4F 上少占三分之一 flash，
 编译器还可以直接运行模型。超过 32,768 个节点的集成默认保留数组，因为编译时间更长；`tree_code` 和 `tree_arrays` 选项可以改变这个默认。
 加上 `kani` 选项，模块自带 Kani 证明：预测对任何输入都不会 panic；每棵树的代码对任何输入都与运行时遍历数组的结果逐位相同；任何区域里的任何一行都落在 `output_bounds` 加起来的范围内。
 `rule(条件 => 结论)` 规定一个区域里的每个输入必须得到什么预测：宏像 `tabsmith audit` 一样审计规则，不成立或未定的规则都是编译错误（错误里给出违反规则的输入）；成立的规则带着证明，编译器用模块自己的 `output_bounds` 再走一遍，证明太大（超过约 3 秒）时改在宏展开时复核。从 XGBoost 导入的模型包同样可以编译：树按 XGBoost 的方式在 f32 中相加，编译后的模型给出 XGBoost 的 margin。
+大多数应用只依赖 `tabsmith` 一个 crate（`cargo add tabsmith`），写 `tabsmith::model!`：同一个宏，选项相同，生成的代码经 `tabsmith::embedded` 调用内核；直接使用本 crate 时，还要依赖 `tabsmith-embedded`。
 
 ## License
 
