@@ -72,7 +72,8 @@ temporary-file paths to planted links.
   XGBoost's own margins for the imported one (`crates/tabsmith/tests/`).
 - `examples/embedded-predict` compiles a third model, 20 trees imported from XGBoost
   (`fixtures/bundles/imported-xgboost-binary`), through `tabsmith::model!` with `kani`. CI builds
-  it for a Cortex-M4F and for WebAssembly, the power-on self-test replays its examples, a
+  it for a Cortex-M4F and for WebAssembly, runs its power-on self-test on its own machines (not
+  yet on a microcontroller), a
   constant assertion keeps its probability bounds inside (0, 1), and Kani proves it with 43 more
   harnesses: every stage of its prediction never panics, and each tree's code is its walk and
   stays in its range.
@@ -234,7 +235,23 @@ temporary-file paths to planted links.
   permutation importance and training statistics; an imported one carries none of them. No model
   above 3,610 nodes has been proved with Kani; by the measured trend, a walk proof of the README's
   28,240-node model would take about 4 minutes and over 40 GB of memory, and
-  `cargo kani --harness` splits the time, not the memory of one proof.
+  `cargo kani --harness` splits the time, not the memory of one proof. Kani proves, tree by
+  tree, that the code is the runtime's walk and stays within its part of the bounds; that the
+  sum of the trees stays within them also rests on the order of the additions, which is tested,
+  not proved, and nothing is proved about the probability's bounds. The splits do not catch
+  every leak: identical rows are split like any others, and an entity that Tabsmith does not
+  recognise is split row by row unless its column is named. CI runs the embedded example's
+  power-on self-test on its own machines and only builds the example for the Cortex-M4F, where
+  it has not run.
+
+- **A property test that failed about once in 140 runs.**
+  `damaged_bundles_are_refused_without_panicking` damages a bundle at random and expects every
+  change to be refused. A flipped bit inside the manifest's `created_at` loads, as it should: the
+  bundle id leaves out the time of the build. The test allowed that when it edited the manifest,
+  not when it flipped bits in it; now it counts another time as no damage in both cases, and
+  `docs/bundle-format.md` says that nothing checks that field. Twenty runs of a million cases
+  each failed once per 35,000 cases on average, and a CI test job runs 256. It failed CI's Linux
+  test job for the first commit of 0.5.0 and stopped that release.
 
 ## [0.4.0] - 2026-11-03
 

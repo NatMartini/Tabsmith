@@ -6,7 +6,8 @@ picks one with <picture>), and the source of the social preview image.
 
 The chart's numbers are read from a benchmark report's results.json (`--results`), so the
 picture shows exactly what the report measured. GitHub wants the social preview as a PNG:
-social-preview.png is social-preview.svg drawn at 1280x640 by a browser, uploaded under
+social-preview.png is social-preview.svg drawn at 1280x640, by a browser or by cairosvg in
+the fonts a browser on Windows picks (Segoe UI, Consolas), uploaded under
 Settings > General > Social preview. Standard library only.
 """
 import argparse
@@ -36,7 +37,7 @@ WORDS = {
     "en": {
         "pipeline": "From a CSV to a verified bundle, shipped four ways",
         "data": ("CSV or Parquet", "one table"),
-        "steps": ["split without leakage", "preprocess on training rows", "train linear, MLP, GBDT",
+        "steps": ["split with leakage checks", "preprocess on training rows", "train linear, MLP, GBDT",
                   "choose on validation", "test once, on unseen rows"],
         "bundle": ("bundle", ["weights, preprocessing,", "schema and evidence,", "SHA-256 verified"]),
         "targets": [("In your Rust application", "a small dependency, no Python"),
@@ -53,7 +54,7 @@ WORDS = {
     "zh": {
         "pipeline": "从一个 CSV 到经过校验的模型包，再以四种方式交付",
         "data": ("CSV 或 Parquet", "单张表"),
-        "steps": ["不泄漏地切分", "只在训练行上拟合预处理", "训练线性、MLP、GBDT",
+        "steps": ["切分并检查泄漏", "只在训练行上拟合预处理", "训练线性、MLP、GBDT",
                   "在验证集上选择", "在没见过的行上测试一次"],
         "bundle": ("模型包", ["权重、预处理、", "schema 和证据，", "SHA-256 校验"]),
         "targets": [("在 Rust 应用中", "很小的依赖，不需要 Python"),
@@ -199,11 +200,11 @@ def social(c: dict) -> str:
         '<rect width="1280" height="640" fill="#0d1117"/>\n',
         f'<g transform="translate(96 176) scale(2.3)">\n{logo(c)}</g>\n',
         text(440, 300, "Tabsmith", 118, c["fg"], 700),
-        text(446, 366, "Train a model from a CSV and ship it inside", 34, c["muted"]),
-        text(446, 412, "your Rust application. No Python.", 34, c["muted"]),
+        text(446, 366, "Compile XGBoost and LightGBM models into", 34, c["muted"]),
+        text(446, 412, "plain no_std Rust, checked as it compiles.", 34, c["muted"]),
     ]
     x = 446
-    for chip in ["deterministic", "compiled into code", "no_std", "WebAssembly"]:
+    for chip in ["XGBoost bit for bit", "no alloc", "output bounds", "Kani proofs"]:
         w = 32 + 11 * len(chip)
         out.append(f'<rect x="{x}" y="452" width="{w}" height="44" rx="22" fill="none" '
                    f'stroke="{c["accent"]}" stroke-width="2"/>\n')

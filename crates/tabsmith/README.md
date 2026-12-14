@@ -70,7 +70,9 @@ dependency it needs.
 - **Kani proofs on request.** `tabsmith::model!(defects, "bundles/xgb", kani)` adds proofs that
   `cargo kani` checks with the [Kani](https://github.com/model-checking/kani) model checker: that
   prediction never panics, that each tree's code gives the bits of the runtime's walk through its
-  arrays, and that the bounds hold, for every input. A walk proof grows with the whole ensemble:
+  arrays, and that each tree stays within its part of the bounds, for every input. The order in
+  which the trees are added up is tested, not proved, and nothing is proved about
+  `PROBABILITY_BOUNDS`. A walk proof grows with the whole ensemble:
   per tree, about 7 s and 1.3 GB at 854 nodes and 32 s and 5.7 GB at 3,610. No model above
   3,610 nodes has been proved yet. By the measured trend
   ([reports/kani](https://github.com/NatMartini/Tabsmith/tree/main/reports/kani/2026-11-05-wsl-linux-x86_64)),

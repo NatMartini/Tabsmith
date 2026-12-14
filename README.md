@@ -25,8 +25,8 @@ No model yet? [Train one from a CSV](#train-a-model-from-a-csv), without Python.
 `tabsmith::model!` compiles the bundle into your crate as plain Rust: typed inputs, the trees as
 constants, no allocation and no `std`, down to a microcontroller. While your crate compiles, the
 compiler checks the model against the bundle's examples and bounds its outputs over every
-possible input, and the Kani model checker can prove that prediction never panics and that the
-bounds hold.
+possible input, and the Kani model checker can prove that prediction never panics and that each
+tree stays within its part of the bounds.
 
 ## Quick start
 
@@ -89,8 +89,11 @@ What you get:
   about a region of inputs a compile-time check ([below](#check-what-the-model-does)). The `kani`
   option, `tabsmith::model!(defects, "bundles/xgb", kani)`, generates proofs that `cargo kani`
   checks with the [Kani](https://github.com/model-checking/kani) model checker: that prediction
-  never panics, that each tree's code is the runtime's walk, and that the bounds hold, for every
-  input.
+  never panics, that each tree's code is the runtime's walk, and that each tree stays within its
+  part of the bounds, for every input. That the trees' sum stays within the bounds rests on three
+  lemmas, proved on their own, and on the order of the additions, which is tested, not proved.
+  Nothing is proved about the probability's bounds
+  ([what the proofs cover](docs/technical-report.md#8-limitations-and-future-work)).
 
 Its limits:
 
@@ -150,7 +153,7 @@ it builds ships the same ways as an imported one:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pipeline-dark.svg">
-  <img src="docs/assets/pipeline-light.svg" alt="A CSV or Parquet file goes into tabsmith train, which splits without leakage, preprocesses on training rows, trains linear, MLP and GBDT models, chooses on validation and tests once. The result is a verified bundle that ships four ways: in a Rust application with tabsmith-runtime, compiled into your code with model!, in a web page as WebAssembly, or as an HTTP service with tabsmith serve.">
+  <img src="docs/assets/pipeline-light.svg" alt="A CSV or Parquet file goes into tabsmith train, which splits with leakage checks, preprocesses on training rows, trains linear, MLP and GBDT models, chooses on validation and tests once. The result is a verified bundle that ships four ways: in a Rust application with tabsmith-runtime, compiled into your code with model!, in a web page as WebAssembly, or as an HTTP service with tabsmith serve.">
 </picture>
 
 ```console
@@ -183,7 +186,7 @@ columns are left out. Full output in the [acceptance report](reports/implementat
 
 Tabsmith turns a CSV or Parquet file into a **tested, self-contained model bundle**
 that any Rust program can load with a small dependency, `tabsmith-runtime`.
-It covers the whole job, not just the model: it splits the data without leaking it,
+It covers the whole job, not just the model: it splits the data, by entity or by time if you ask,
 learns the preprocessing from the training rows only, trains a linear baseline, a small
 neural network and gradient-boosted trees, compares them fairly, uses the test set
 once, and packages the winner with its preprocessing, schema and evidence. When new data arrives,
@@ -226,7 +229,7 @@ tabsmith train hours.csv --target remaining_hours --group device_id --task regre
 ## Why Tabsmith
 
 - **Takes the models you already have.** `tabsmith import` turns an XGBoost or LightGBM model into a bundle: XGBoost's margins bit for bit, LightGBM's raw scores within a bound it reports. A model trained in Python then ships, compiles and is audited like one Tabsmith trained ([below](#bring-a-model-from-xgboost-or-lightgbm)).
-- **Compiles the model into your code.** `tabsmith::model!` turns a bundle into Rust code while your crate builds: typed inputs, no allocation, no `std`, and the same bits as the runtime on every platform. In the embedded example, the Kani model checker proves that prediction never panics, for every possible input, and that the compiled trees give the runtime's bits and keep their bounds on every input ([below](#compiled-into-your-code)).
+- **Compiles the model into your code.** `tabsmith::model!` turns a bundle into Rust code while your crate builds: typed inputs, no allocation, no `std`, and the same bits as the runtime on every platform. In the embedded example, the Kani model checker proves that prediction never panics, for every possible input, and that each compiled tree gives the runtime's bits and stays within its part of the bounds on every input ([below](#compiled-into-your-code)).
 - **Proves what it does, or shows where it does not.** `tabsmith audit` checks a rule such as "nobody under 25 without capital income is predicted rich with 99 % confidence" for every input of its region: a proof, or an input that breaks it, predicted like any other. Exact for trees; a compiled model can carry rules the compiler checks ([below](#check-what-the-model-does)).
 - **Ship without Python.** Your application depends on `tabsmith-runtime` only (no Burn, no Polars, no Python). The example app is a 1.9 MB binary.
 - **Fast where it matters in production.** Single-record prediction in microseconds, about a millisecond from process start to first prediction, about 12 MB of memory ([numbers below](#tabsmith-vs-python)).
@@ -234,7 +237,7 @@ tabsmith train hours.csv --target remaining_hours --group device_id --task regre
 - **Trains close to LightGBM's speed, in safe Rust, with exact arithmetic.** The trees add integers on workers that spin, so threads and optimisations cannot change a byte of the model. On Covertype's 581,012 rows: 8.0 s, against 6.3 s for LightGBM and 12.2 s for XGBoost, on the same machine, rows and settings, at accuracy 0.8985, 0.8903 and 0.8546; on smaller data LightGBM stays 1.5 to 1.8 times as fast ([measured](reports/training/2026-11-01-wsl-linux-x86_64/)).
 - **Same quality as scikit-learn.** Preprocessing matches scikit-learn's to about 2e-7, the linear model lands within about 0.1 % of scikit-learn's optimum of the same objective, and metrics match to 1e-12 ([measured](reports/implementation-acceptance.md#reference-check-against-scikit-learn); CI guards 1e-5, 1 % and 1e-12 with [frozen goldens](fixtures/reference/)).
 - **Deterministic, to the bit.** Same data and settings, same weights: an interrupted run resumes to exactly the weights of an uninterrupted one, on the CPU and on certified GPUs ([why that took work on GPUs](docs/design-decisions.md#d5-determinism-is-a-contract)). The trees are the same on every operating system and any number of threads, because their histograms are sums of integers ([why](docs/design-decisions.md#d15-the-trees-add-integers-on-workers-that-spin)): CI compares their bytes on Linux, macOS and Windows, and [the report](reports/training/2026-11-01-wsl-linux-x86_64/#windows) shows the same weights on Windows and Linux at 1 to 16 threads.
-- **Mistakes are hard to make.** No train/test leakage by construction, one use of the test set per data version, entity-aware and chronological splits, refusal instead of silent fallback, integrity-checked bundles, and errors that say what to do next.
+- **Mistakes are hard to make.** Preprocessing fitted on training rows only, one use of the test set per data version, splits by entity (`--group`) or by time (`--time`), a stop when an integer column named like an id (`*_id`) repeats its values and no group is given, refusal instead of silent fallback, integrity-checked bundles, and errors that say what to do next. It does not catch every leak: identical rows are split like any others, and an entity it does not recognise is split row by row unless you name its column.
 - **Says what it knows.** A bundle Tabsmith trains carries a conformal calibration, so each prediction comes with an interval or a prediction set at a stated coverage, and the permutation importance of its inputs. Trees can be trained under monotone constraints, which the bundle loader and the compiler both verify. `tabsmith serve` reports input drift against the training statistics. An imported bundle carries neither calibration nor importance and has no training statistics, so `serve` reports no drift for it.
 - **Updates you can trust.** New data → new runs; the old bundle is scored on the same unseen rows; applications swap bundles only after the new one passes its self-check, and can roll back.
 
@@ -339,11 +342,12 @@ const RISK: f64 = match defects::predict(&READING) {
 };
 ```
 [examples/embedded-predict](examples/embedded-predict) compiles two bundles Tabsmith trained and
-one imported from XGBoost, builds for a Cortex-M4F microcontroller and replays the bundles'
-examples at power-on. The Kani model checker proves that its prediction never panics, for
-every possible input, that each tree's code gives the same bits as the runtime's walk for
-every input, and that the output bounds hold for every box
-([reports/kani](reports/kani/2026-11-05-wsl-linux-x86_64/)).
+one imported from XGBoost, and builds for a Cortex-M4F microcontroller. Its
+`power_on_self_test` replays the bundles' examples: CI runs it on its own machines and only
+builds for the microcontroller, where it has not run yet. The Kani model checker proves that
+its prediction never panics, for every possible input, that each tree's code gives the same
+bits as the runtime's walk for every input, and that each tree stays within its part of the
+bounds for every box ([reports/kani](reports/kani/2026-11-05-wsl-linux-x86_64/)).
 
 ### In a web page
 
@@ -564,7 +568,7 @@ promises: LightGBM gave two different models in two runs at the same thread coun
 | | What it is | Where Tabsmith differs |
 |---|---|---|
 | **scikit-learn, LightGBM, XGBoost** | the reference training libraries, in Python and C++ | Tabsmith is one tool for the whole job, from the CSV to a verified bundle, and ships the model without Python; it also imports LightGBM's and XGBoost's trees ([above](#bring-a-model-from-xgboost-or-lightgbm)). Its trees are a plain histogram GBDT (no sampling, no native categorical splits); against LightGBM and XGBoost they are on par in quality and between the two in speed ([above](#tabsmith-vs-python)), and LightGBM has the larger feature set |
-| **[linfa](https://github.com/rust-ml/linfa), [smartcore](https://github.com/smartcorelib/smartcore)** | machine-learning algorithm collections in Rust, in the spirit of scikit-learn | They give you algorithms; Tabsmith gives you the workflow around them: splits without leakage, one preprocessing implementation, the test-set ledger, bundles, exact resume, conformal intervals, and a model compiled into `no_std` code with proofs. Tabsmith does not aim to offer every algorithm |
+| **[linfa](https://github.com/rust-ml/linfa), [smartcore](https://github.com/smartcorelib/smartcore)** | machine-learning algorithm collections in Rust, in the spirit of scikit-learn | They give you algorithms; Tabsmith gives you the workflow around them: splits with leakage checks, one preprocessing implementation, the test-set ledger, bundles, exact resume, conformal intervals, and a model compiled into `no_std` code with proofs. Tabsmith does not aim to offer every algorithm |
 | **[Burn](https://burn.dev), [candle](https://github.com/huggingface/candle)** | deep-learning frameworks in Rust | Tabsmith trains its networks with Burn and would be a user of either. Its runtime depends on neither: inference is a few hundred lines of its own kernels (tabsmith-embedded), shared with the compiled models |
 | **[PyO3](https://pyo3.rs), ONNX runtimes** | call Python from Rust, or run exported models | Both keep the model outside Rust's type system. Tabsmith's `model!` makes the model's contract types and its weights constants, so a misspelled field or category does not compile, and the compiler can bound the outputs and generate the proofs |
 | **`xgb`, `lightgbm3`, `gbdt`, `ort`; m2cgen, emlearn, TL2cgen** | run gradient-boosted trees trained in Python: from Rust, as generated Rust source (m2cgen), or on microcontrollers through generated C (emlearn, TL2cgen, m2cgen) | Tabsmith is one more way to do this, not the only one. What it brings together: XGBoost's margins bit for bit, `no_std` Rust that allocates nothing, output bounds the compiler computes, and Kani proofs. No measured comparison with these tools exists yet |
@@ -598,7 +602,7 @@ Tabsmith 0.5 is young. What is solid and tested (318 automated tests and 17 doct
 including process-level ones that drive the real binary, and property tests): the
 workflow above for all three tasks, exact resume, bundles and the runtime, models
 compiled into code (with [Kani proofs](reports/kani/) that their prediction never panics, and
-that compiled trees are the runtime's trees and keep their bounds), rules over regions of
+that each compiled tree is the runtime's tree and stays within its part of the bounds), rules over regions of
 inputs ([proved or refuted](reports/rules/2026-11-06-windows-x86_64/) on three public datasets),
 models imported from XGBoost and LightGBM ([checked](reports/import/2026-11-06-windows-x86_64/)
 against the libraries' own outputs), and reference checks against scikit-learn. The measured evidence: the

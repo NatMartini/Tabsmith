@@ -18,14 +18,15 @@ evaluator bounds its outputs over every input or over a box of plausible inputs,
 checks the monotone constraints its trees were trained under, counts the arithmetic of
 one prediction, and the Kani model checker proves, from harnesses the macro generates,
 that prediction never panics for any input, that each compiled tree gives the same bits
-as the runtime's walk on every input, and that the output bounds hold. A rule over a
+as the runtime's walk on every input, and that each tree stays within its part of the
+output bounds. A rule over a
 region of inputs ("nobody under 25 without capital income is predicted rich with 99 %
 confidence") is proved or refuted with an input, exactly for trees, and a compiled model
 carries the proofs of its rules for the compiler to check again. A model trained by
 XGBoost compiles the same way and computes XGBoost's margins bit for bit, down to the C
 library's `logf` in its starting margin. Around the
 compiled model, Tabsmith keeps the discipline that makes the model worth compiling:
-leakage-free splits, one
+splits with leakage checks, one
 preprocessing implementation, a test set used once, exact resume, conformal intervals,
 and bundles that carry their own evidence. On a 10,000-row problem the trained models
 match scikit-learn's quality; a new process predicts after 1 ms instead of about 750 ms, in
@@ -74,8 +75,8 @@ its constants can be evaluated at compile time, and it can be model-checked.
    one-hot: exact for tree ensembles, with every counterexample an input predicted by the
    runtime and every proof a certificate that the compiler walks again in its own
    floating point (Section 4.4).
-5. The workflow that produces models worth compiling: leakage-free and chronological
-   splits, one preprocessing implementation, a test-set ledger, exact resume,
+5. The workflow that produces models worth compiling: entity-aware and chronological
+   splits with leakage checks, one preprocessing implementation, a test-set ledger, exact resume,
    deterministic trees that are the same on every operating system, conformal
    intervals and permutation importance carried in the bundle (Section 3).
 6. Measurements against the standard Python stack on the same data, and the honest

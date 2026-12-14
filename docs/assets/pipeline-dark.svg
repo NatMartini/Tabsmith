@@ -10,7 +10,7 @@
 <text x="216" y="90" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="700" fill="#fb923c" text-anchor="start">tabsmith train</text>
 <circle cx="228" cy="127" r="11" fill="#2b1a10" stroke="#fb923c" stroke-width="1.5"/>
 <text x="228" y="132" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="700" fill="#fb923c" text-anchor="middle">1</text>
-<text x="250" y="132" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14.5" font-weight="400" fill="#f0f6fc" text-anchor="start">split without leakage</text>
+<text x="250" y="132" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14.5" font-weight="400" fill="#f0f6fc" text-anchor="start">split with leakage checks</text>
 <circle cx="228" cy="169" r="11" fill="#2b1a10" stroke="#fb923c" stroke-width="1.5"/>
 <text x="228" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="700" fill="#fb923c" text-anchor="middle">2</text>
 <text x="250" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14.5" font-weight="400" fill="#f0f6fc" text-anchor="start">preprocess on training rows</text>

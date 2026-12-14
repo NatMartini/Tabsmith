@@ -11,7 +11,8 @@
 > - **irreproducibility**: nondeterministic training;
 > - **silent degradation**: unchecked artifacts, fallbacks the user never sees.
 >
-> Each is prevented by construction and enforced by a test. This report describes the
+> Each is prevented by construction (entities once their column is named or recognised)
+> and enforced by a test. This report describes the
 > architecture (versioned contracts, one preprocessing implementation, an
 > engine-independent runtime, and a procedural macro that compiles a bundle into `no_std`
 > Rust code with the runtime's own arithmetic), the determinism guarantees (bitwise-exact
@@ -28,7 +29,7 @@
 
 > **摘要。** Tabsmith 是一个用 Rust 编写的工具：把 CSV/Parquet 文件变成可校验的“模型包”，应用程序只需依赖一个轻量的
 > 运行时 crate 即可加载和预测。本文把应用机器学习中常见的失败方式视为工程缺陷，而不是靠使用者自律来避免：
-> 训练与服务不一致、数据泄漏、不可复现，以及静默退化。每一种都由构造方式加以排除，并由测试守护。报告介绍了
+> 训练与服务不一致、数据泄漏、不可复现，以及静默退化。每一种都由构造方式加以排除（实体泄漏要在实体列被指明或被识别之后），并由测试守护。报告介绍了
 > 体系结构（带版本的契约、唯一的预处理实现、与训练引擎无关的运行时，以及在编译期把模型包变成 `no_std` Rust 代码、
 > 并沿用运行时同一套算术的过程宏）、确定性保证（逐位精确的续训，以及为何 GPU 训练必须关闭 autotune 并显式声明
 > TF32），以及自研的梯度提升树。证据包括：与 scikit-learn 的数值一致性、单条预测延迟低 700–880 倍、GPU 路径在真实

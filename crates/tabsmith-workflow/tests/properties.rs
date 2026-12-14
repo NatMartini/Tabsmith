@@ -447,11 +447,18 @@ fn apply(files: &mut BTreeMap<String, Vec<u8>>, d: &Damage) {
 }
 
 /// Same files with the same bytes, except that the manifest (which is not hashed)
-/// only needs the same JSON content: rewriting it changes its layout.
+/// only needs the same JSON content: rewriting it changes its layout. Its
+/// `created_at` may hold another string too: the bundle id leaves out the time the
+/// bundle was built, on purpose, so a flipped bit in that time is no damage.
 fn same_content(a: &BTreeMap<String, Vec<u8>>, b: &BTreeMap<String, Vec<u8>>) -> bool {
     let json = |m: &BTreeMap<String, Vec<u8>>| {
-        m.get("manifest.json")
-            .and_then(|v| serde_json::from_slice::<serde_json::Value>(v).ok())
+        let mut v = serde_json::from_slice::<serde_json::Value>(m.get("manifest.json")?).ok()?;
+        if let Some(o) = v.as_object_mut()
+            && o.get("created_at").is_some_and(serde_json::Value::is_string)
+        {
+            o.remove("created_at");
+        }
+        Some(v)
     };
     let rest = |m: &BTreeMap<String, Vec<u8>>| {
         m.iter()

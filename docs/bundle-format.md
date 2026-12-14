@@ -82,7 +82,9 @@ Identity: `bundle_id = "b-" + sha256(lines + claims)[..16]`, where `lines` is
 canonical-JSON hash of every manifest field except `bundle_id`, `created_at` and
 `files` (versions, provenance, evaluation status and metrics, threshold, device
 list, ...). Changing a file, or editing a claim in `manifest.json` to hide a
-change, makes the recorded id stop matching and the bundle is refused.
+change, makes the recorded id stop matching and the bundle is refused. The id leaves
+out `created_at`, the time of the build, so nothing checks that field: a bundle whose
+time was changed still loads.
 
 Loading (`Predictor::load`) is all-or-nothing:
 
@@ -134,7 +136,7 @@ ignored.
 
 模型有两种格式：全连接网络 `tabsmith.dense.v1`（`linear`、`small-mlp`）和树集成 `tabsmith.trees.v1`（`gbdt`，所有树的节点拼接为扁平数组，子节点下标总大于父节点）。输出按任务解释：二分类为一个 logit（sigmoid 后得到正类概率与 `is_positive`）；多分类为 K 个 logit（softmax 后得到 `probabilities`，`label` 为最可能的类别）；回归为一个标准化值（乘以 `target_scale.std` 再加 `target_scale.mean` 得到 `value`）。
 
-身份：`bundle_id = "b-" + sha256(lines + claims)[..16]`。其中 `lines` 是所有已列出文件按路径排序后的 `"path\0sha256\n"`；`claims` 是 manifest 中除 `bundle_id`、`created_at`、`files` 之外所有字段（版本、来源、评估状态与指标、阈值、设备列表等）的规范 JSON 哈希。修改任何文件，或改动 `manifest.json` 中的声明来掩盖修改，都会导致记录的 id 与重新计算的 id 不一致，模型包会被拒绝加载。
+身份：`bundle_id = "b-" + sha256(lines + claims)[..16]`。其中 `lines` 是所有已列出文件按路径排序后的 `"path\0sha256\n"`；`claims` 是 manifest 中除 `bundle_id`、`created_at`、`files` 之外所有字段（版本、来源、评估状态与指标、阈值、设备列表等）的规范 JSON 哈希。修改任何文件，或改动 `manifest.json` 中的声明来掩盖修改，都会导致记录的 id 与重新计算的 id 不一致，模型包会被拒绝加载。id 不包含构建时间 `created_at`，所以没有任何检查覆盖这个字段：改过时间的模型包照样能加载。
 
 加载（`Predictor::load`）要么完全成功，要么什么都不加载：
 
