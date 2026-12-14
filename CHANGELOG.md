@@ -8,6 +8,14 @@ Before 1.0, minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The release workflow builds the macOS binaries again.** GitHub retired the `macos-14` runner
+  image, so both macOS builds of v0.5.0 were cancelled ("The configuration
+  'macos-14-arm64-us-default' is not supported") and no v0.5.0 release was published. They run on
+  `macos-latest` now, and the workflow can be started by hand with an existing tag: it builds that
+  tag's code with the current workflow, so the v0.5.0 release can still be built.
+
 ## [0.5.0] - 2026-12-14
 
 A rule about what a model predicts over a region of inputs can be proved now, or refuted with

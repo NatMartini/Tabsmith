@@ -2,9 +2,18 @@ name: Release
 
 # Push a tag such as v0.1.0 (matching `version` in [workspace.package]) to build the
 # `tabsmith` binaries and publish them, with install.sh and install.ps1, as a GitHub release.
+# To build the release of a tag that already exists with this version of the workflow (for
+# example after a runner image was retired), run the workflow by hand from the Actions tab
+# and give the tag: the code is checked out from the tag, the workflow comes from the branch.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build, such as v0.5.0"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,13 +33,19 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Tag must match the workspace version
         id: version
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::$TAG is not a version tag such as v0.5.0"; exit 1 ;;
+          esac
           version="${TAG#v}"
           manifest=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           if [ "$version" != "$manifest" ]; then
@@ -63,14 +78,16 @@ jobs:
           # Built on Ubuntu 24.04: needs glibc 2.39 or newer. (ubuntu-22.04-arm would lower that to 2.35.)
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
-          # The Intel macos-13 runner image has been retired, so the x86_64 binary is
-          # cross-compiled on Apple Silicon (Xcode builds both architectures). It cannot
-          # be executed there, so the smoke test is skipped for it.
+          # macos-latest, not a numbered image: GitHub retired macos-13 and then macos-14
+          # ("The configuration 'macos-14-arm64-us-default' is not supported" cancelled the
+          # v0.5.0 builds). The image is Apple Silicon, so the x86_64 binary is cross-compiled
+          # (Xcode builds both architectures); it cannot be executed there, so the smoke test
+          # is skipped for it.
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-latest
             cross: true
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
     env:
@@ -78,6 +95,8 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       # No build cache here on purpose: release binaries are built from a clean state.
       - name: Install Rust (stable) for ${{ matrix.target }}
@@ -151,10 +170,12 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ inputs.tag || github.ref_name }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
