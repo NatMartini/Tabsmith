@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "tabsmith-contracts"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "tabsmith-embedded"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "tabsmith-fuzz"
@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "tabsmith-runtime"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "safetensors",
  "serde",

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Every check of .github/workflows/ci.yml, run on this machine (Linux or macOS), and the
-# compiled-vs-runtime example, whose prediction hashes can be compared across machines.
+# Every check of .github/workflows/ci.yml, run on this machine (Linux or macOS), the
+# compiled-vs-runtime example, whose prediction hashes can be compared across machines, and
+# the exhaustive logistic test of checks.yml (all 2^32 f32 logits).
 #
 #   bash tools/verify.sh                          the CI checks
 #   bash tools/verify.sh --all                    also the minimum Rust versions, the
-#                                                 GPU-feature lint (Linux), the fuzz target,
+#                                                 GPU-feature lint (Linux), the exhaustive
+#                                                 LightGBM zero-band test (a release build of
+#                                                 tabsmith-workflow), the fuzz target,
 #                                                 RustSec advisories, the Kani proofs and
 #                                                 the Kani lemmas of tabsmith-embedded
 #   bash tools/verify.sh --all 2>&1 | tee verify.log
@@ -20,7 +23,7 @@ ALL=0
 for arg in "$@"; do
   case "$arg" in
     --all) ALL=1 ;;
-    -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -154,11 +157,15 @@ step 'clippy (wasm-predict, wasm32)' \
   cargo clippy --locked --manifest-path examples/wasm-predict/Cargo.toml --all-targets --target wasm32-unknown-unknown -- -D warnings
 step 'compiled models vs runtime (hashes and timings)' \
   cargo run --locked --release -p tabsmith-macros --example compiled_vs_runtime
+step 'exhaustive: the logistic function never falls (all 2^32 f32 logits)' \
+  cargo test --release --locked -p tabsmith-embedded --lib -- --ignored sigmoid
 
 if [ "$ALL" = 1 ]; then
   if [ "$(uname -s)" = Linux ]; then
     step 'clippy (GPU features)' cargo clippy --workspace --all-targets --locked --features tabsmith-cli/gpu -- -D warnings
   fi
+  step 'exhaustive: LightGBM zero band (all 2^32 f32 inputs)' \
+    cargo test --release --locked -p tabsmith-workflow --lib -- --ignored every_f32_input
   step 'fuzz target compiles' fuzz_target
   step 'RustSec advisories (every Cargo.lock)' advisories
   step 'minimum Rust versions' msrv

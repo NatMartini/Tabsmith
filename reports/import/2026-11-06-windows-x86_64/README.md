@@ -92,6 +92,13 @@ column gave LightGBM the rows rounded to f32. Given the rows as they are, LightG
 branch somewhere on 31 to 91 of about 90,000 rows: an input and a threshold closer than f32
 can tell apart. This does not happen with XGBoost, which rounds its inputs to f32 itself.
 
+*Correction (0.5.1, 2026-12-14):* "every input that is an f32 value" missed LightGBM's zero
+band. Its reader of dense input reads |x| <= 1e-35 as 0 before it compares, so at a threshold
+in [-kZeroThreshold, kZeroThreshold) rounding down alone sent one or more inputs in the band the
+other way (at -1.0000000180025095e-35, the input -1e-35). None of the models here has such a
+threshold, so the numbers above stand. Since 0.5.1 the import moves such a threshold past the
+band; see [docs/import.md](../../../docs/import.md#how-close-the-bundle-is).
+
 ## Missing values
 
 Each split sends a missing value one way. XGBoost learns the way per split (`default_left`);
@@ -132,5 +139,7 @@ rustc -O logf_probe.rs && ./logf_probe                                         #
 **起始 margin 与 glibc 的 `logf`。** 二分类模型把 `base_score` 存成概率 `p`，XGBoost 用 C 库的 `logf` 算 `-logf(1.0f / p - 1.0f)` 作为起点。不同 C 库对 `logf` 的舍入不同。在全部 2,139,095,039 个正有限 f32 输入上：导入用的 Arm `logf` 移植（musl、glibc 用的同一份算法）与 glibc 2.43 有 0 个不同；正确舍入值有 416,909 个不同；Windows CRT 的 `logf` 有 501,924 个不同。所以 XGBoost 自己在 Windows 和 Linux 上就会从不同的起点开始算某些二分类模型。导入固定采用 XGBoost 在 Linux 上算出的起点，模型包在任何平台上都从同样的位开始。起始值在类别比例附近时这种差别很常见：在 (0.02, 0.98) 里随机取 1,596 个 base score，有 12 个（0.75%）的 glibc 起点不是正确舍入值，大多在 0.5 附近。用这 12 个 base score 训练的模型如果从正确舍入的起点开始，12,000 个 margin 里会有 1,498 个差一个 ulp。
 
 **LightGBM。** 二分类最大差 7.11e-7（界 2.31e-5），4 分类 6.20e-7（界 1.64e-5），回归 2.55e-3（界 1.46e-2；输出最大 40,229，相对误差约 1e-7）。界逐个输出累加每棵树中叶子舍入到 f32 的最大误差、两边求和的舍入，以及输出舍入到 f32 的误差。LightGBM 用 f64 比较输入和阈值；模型包把阈值向下舍入到 f32，对每个本身就是 f32 值的输入都走同一分支。如果把原始 f64 行直接交给 LightGBM，约 9 万行里有 31 到 91 行在某处走了另一分支：输入和阈值靠得太近，f32 分不开。XGBoost 自己先把输入舍入到 f32，所以没有这个问题。
+
+*更正（0.5.1，2026-12-14）：* "对每个本身是 f32 值的输入"漏掉了 LightGBM 的零值区间。它读取稠密输入时先把 |x| <= 1e-35 读成 0 再比较，所以阈值落在 [-kZeroThreshold, kZeroThreshold) 时，只向下舍入会让区间里的输入走另一边（在 -1.0000000180025095e-35 处，输入 -1e-35）。这里的模型都没有这样的阈值，上面的数字不变。0.5.1 起，导入会把这样的阈值移到区间之外，见 [docs/import.md](../../../docs/import.md#中文)。
 
 **缺失值。** 每个切分把缺失值送往一边。XGBoost 为每个切分学习方向（`default_left`）；LightGBM 在缺失类型为 NaN 时按 `default_left`，为 None 时当作 0。如果存在一个值，在该字段的每个切分上都和缺失值走同一边，导入就填补这个值，结果仍然精确：上表中在其余 13 个字段有缺失值的行都在逐位一致的行里。`humidity` 和 `voltage_drop` 在训练时就有缺失值，两个库在一些切分上把它们送往左边、另一些送往右边，没有单个值能复现，所以这两个字段拒收缺失值（`E_INVALID_VALUE`），而不是给出不同的预测；测试检查每一个这样的行都被拒收。

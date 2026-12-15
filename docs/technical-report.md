@@ -568,8 +568,9 @@ nothing else):
 - **A conformal calibration** (`conformal.json`): split conformal prediction with the
   finite-sample quantile of the nonconformity scores (|y − value| for a regression,
   1 − p(true label) for a classification; the ⌈(n + 1)(1 − α)⌉-th smallest). Every
-  prediction then carries an interval `value ± q` or a prediction set (the labels with
-  probability at least 1 − q): on rows distributed like the calibration rows, the
+  prediction then carries an interval `value ± q` or a prediction set (the labels whose
+  score 1 − p is at most q, computed as the calibration computes it): on rows distributed
+  like the calibration rows, the
   truth lies inside with probability about 1 − α (α = 0.1). The calibration rows also
   selected the model, which makes the guarantee approximate rather than exact; the file
   says so, and records the coverage on its own rows. The compiled model carries the
@@ -708,7 +709,9 @@ Windows (`reports/import/`):
 
 The rows not compared hold a missing value in a refusing field, and each was refused. LightGBM's
 bound adds the leaves' rounding to f32, both sums' rounding and the output's; LightGBM's thresholds
-are rounded down to f32, which takes LightGBM's branch for every f32 input. Given rows that are
+are rounded down to f32 after its zero band (its dense reader reads |x| <= 1e-35 as 0), which
+takes the branch of LightGBM's dense prediction for every f32 input; its CSR and Arrow readers
+compare raw values. Given rows that are
 not f32 values, LightGBM took another branch on 31 to 91 of 90,000 rows, where an input lay
 closer to a threshold than f32 resolves.
 
@@ -807,7 +810,7 @@ from 49 to 32 ms.
 
 ### 7.4 Robustness
 
-The workspace has 318 tests and 17 doctests. They include property tests (proptest) that
+The workspace has 322 tests and 17 doctests. They include property tests (proptest) that
 check these invariants on random inputs:
 - predictions are total and independent of batch composition;
 - a compiled model and the runtime return the same bits, and refuse the same records;

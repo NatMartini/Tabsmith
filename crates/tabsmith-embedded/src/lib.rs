@@ -43,8 +43,8 @@ pub struct Work {
 
 /// Split conformal prediction, calibrated when a bundle was built: on rows like the
 /// calibration rows, a regression interval `value ± quantile` holds the true value,
-/// and a classification set (the labels with probability at least `1 − quantile`)
-/// holds the true label, with probability about `1 − alpha`.
+/// and a classification set (the labels whose score, `1 − probability`, is at most
+/// `quantile`) holds the true label, with probability about `1 − alpha`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Conformal {
     /// The target miscoverage (0.1: 90 % coverage).

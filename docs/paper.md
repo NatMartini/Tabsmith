@@ -403,7 +403,7 @@ LightGBM on the same machine, rows and settings (Section 5.5).
 
 The bundle loader was fuzzed with libFuzzer for 5.3 million inputs without a crash
 (`reports/fuzz/`). Every workspace crate forbids `unsafe`. Property tests cover
-predictions, metrics, splits, epoch orders and damaged bundles; 318 automated tests and
+predictions, metrics, splits, epoch orders and damaged bundles; 322 automated tests and
 17 doctests run on Linux, macOS and Windows in CI, including process-level tests that
 drive the real binary and a crash-and-resume test that aborts the process.
 

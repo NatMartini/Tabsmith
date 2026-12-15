@@ -46,8 +46,8 @@ pub const REQUIRED_FILES: &[&str] = &[
 
 /// `conformal.json`: split conformal prediction. On rows distributed like the
 /// calibration rows, a regression interval `[value − quantile, value + quantile]`
-/// contains the true value, and a classification set (the labels whose probability
-/// is at least `1 − quantile`) contains the true label, with probability about
+/// contains the true value, and a classification set (the labels whose score,
+/// `1 − probability`, is at most `quantile`) contains the true label, with probability about
 /// `1 − alpha`. The calibration rows are the validation split, which also selected
 /// the model, so the guarantee is approximate rather than exact.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,7 +60,8 @@ pub struct Conformal {
     /// Rows the quantile was taken from.
     pub n_calibration: usize,
     /// Regression: the half-width of the interval, in the target's units.
-    /// Classification: a label is in the set when its probability is at least `1 - quantile`.
+    /// Classification: a label is in the set when its score, `1 - probability`, is at most
+    /// `quantile`, computed as the calibration computed it.
     pub quantile: f64,
     /// The share of calibration rows their own interval or set covers (at least
     /// `1 - alpha` by construction).

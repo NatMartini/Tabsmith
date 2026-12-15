@@ -118,9 +118,10 @@ fn a_classification_bundle_carries_prediction_sets() {
         let Outcome::Binary { probability, .. } = pred.outcome else {
             panic!("binary")
         };
-        // The set is exactly the labels whose probability clears 1 - quantile.
-        assert_eq!(set.contains(&schema.positive_label), probability >= 1.0 - c.quantile);
-        assert_eq!(set.contains(&schema.negative_label), 1.0 - probability >= 1.0 - c.quantile);
+        // The set is exactly the labels whose score, 1 − probability computed as the
+        // calibration computed it, is at most the quantile.
+        assert_eq!(set.contains(&schema.positive_label), 1.0 - probability <= c.quantile);
+        assert_eq!(set.contains(&schema.negative_label), 1.0 - (1.0 - probability) <= c.quantile);
     }
     assert!(preds.iter().any(|p| !p.prediction_set.as_ref().unwrap().is_empty()));
     // A bundle built with another alpha gets another quantile.

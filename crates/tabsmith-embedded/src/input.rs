@@ -130,7 +130,11 @@ impl core::error::Error for InputError {}
 
 /// A compiled model's self-check found an example whose prediction differs, in any
 /// bit, from the runtime's prediction recorded when the model was compiled: the
-/// platform computes differently (for example, it flushes subnormal numbers to zero).
+/// platform computes that example differently.
+///
+/// The check covers what the examples exercise, not the floating-point unit as a whole.
+/// A platform that flushes subnormal numbers to zero can pass it and still predict other
+/// inputs differently: compiled models assume IEEE 754 arithmetic, subnormals included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SelfCheckError {
     /// Index of the first example that differs.
@@ -141,7 +145,7 @@ impl fmt::Display for SelfCheckError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "example {} predicts differently from the runtime; this platform's floating point differs",
+            "example {} predicts differently from the runtime; this platform computes it differently",
             self.example
         )
     }

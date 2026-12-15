@@ -65,26 +65,35 @@ pub struct Prediction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interval: Option<[f64; 2]>,
     /// Classification, when the bundle carries a conformal calibration: the labels
-    /// whose probability is at least `1 − q`. The true label is among them with
+    /// whose score, `1 − probability`, is at most `q`, computed as the calibration
+    /// computed it. The true label is among them with
     /// probability about `1 − alpha`; the set can be empty (nothing is likely enough)
     /// or hold several labels (the model cannot tell them apart).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prediction_set: Option<Vec<String>>,
 }
 
+/// Whether a label with this probability is in a conformal prediction set: its score,
+/// `1 − probability`, is at most the quantile, computed as the calibration computed it
+/// (tabsmith-workflow's `assurance.rs`). Testing `probability >= 1 − quantile` instead can
+/// round a tie the other way.
+fn in_prediction_set(probability: f64, quantile: f64) -> bool {
+    1.0 - probability <= quantile
+}
+
 /// The interval or set a conformal bundle attaches to an outcome.
 fn conformal_extras(bundle: &Bundle, outcome: &Outcome) -> (Option<[f64; 2]>, Option<Vec<String>>) {
     let Some(c) = &bundle.conformal else { return (None, None) };
     let s = &bundle.output_schema;
-    let threshold = 1.0 - c.quantile;
     match outcome {
         Outcome::Regression { value } => (Some([value - c.quantile, value + c.quantile]), None),
         Outcome::Binary { probability, .. } => {
             let mut set = Vec::new();
-            if 1.0 - probability >= threshold {
+            // The negative label's probability is 1 − p, as the calibration takes it.
+            if in_prediction_set(1.0 - probability, c.quantile) {
                 set.push(s.negative_label.clone());
             }
-            if *probability >= threshold {
+            if in_prediction_set(*probability, c.quantile) {
                 set.push(s.positive_label.clone());
             }
             (None, Some(set))
@@ -94,7 +103,7 @@ fn conformal_extras(bundle: &Bundle, outcome: &Outcome) -> (Option<[f64; 2]>, Op
                 .classes
                 .iter()
                 .zip(probabilities)
-                .filter(|(_, p)| **p >= threshold)
+                .filter(|(_, p)| in_prediction_set(**p, c.quantile))
                 .map(|(c, _)| c.clone())
                 .collect();
             (None, Some(set))
@@ -722,4 +731,24 @@ fn output_changes(old: &OutputSchema, new: &OutputSchema) -> (Vec<String>, Vec<S
         all.push(format!("decision threshold {} -> {}", old.threshold, new.threshold));
     }
     (all, breaking)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_prediction_set;
+
+    #[test]
+    fn set_membership_rounds_as_the_calibration_does() {
+        // 1 − 0.7 rounds to 0.30000000000000004, so the calibration counts a row whose label
+        // has probability 0.7 as not covered at quantile 0.3; `0.7 >= 1 − 0.3` would put the
+        // label in the set.
+        let (p, q) = (std::hint::black_box(0.7), std::hint::black_box(0.3));
+        assert!(!in_prediction_set(p, q));
+        assert!(p >= 1.0 - q);
+        // A binary model's negative label at p = 0.3 has probability 1 − 0.3 = 0.7: the same
+        // tie, decided the same way.
+        let positive = std::hint::black_box(0.3);
+        assert!(!in_prediction_set(1.0 - positive, q));
+        assert!(1.0 - positive >= 1.0 - q);
+    }
 }

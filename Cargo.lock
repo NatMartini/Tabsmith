@@ -7408,7 +7408,7 @@ dependencies = [
 
 [[package]]
 name = "tabsmith"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde_json",
  "tabsmith",
@@ -7419,7 +7419,7 @@ dependencies = [
 
 [[package]]
 name = "tabsmith-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "clap",
  "ctrlc",
@@ -7434,7 +7434,7 @@ dependencies = [
 
 [[package]]
 name = "tabsmith-contracts"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -7445,14 +7445,14 @@ dependencies = [
 
 [[package]]
 name = "tabsmith-embedded"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "tabsmith-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro2",
  "proptest",
@@ -7467,7 +7467,7 @@ dependencies = [
 
 [[package]]
 name = "tabsmith-runtime"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "safetensors 0.8.0",
  "serde",
@@ -7479,7 +7479,7 @@ dependencies = [
 
 [[package]]
 name = "tabsmith-workflow"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "burn",
  "cudarc",

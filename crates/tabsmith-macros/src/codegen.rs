@@ -1246,25 +1246,30 @@ impl Compiled {
             },
             Output::Binary { .. } => quote! {
                 /// Whether `[Label::Negative, Label::Positive]` are in the prediction set: a label is in
-                /// it when its probability is at least `1 − quantile`. The set can be empty or hold
-                /// both. `None` without a calibration.
+                /// it when its score, `1 − its probability`, is at most the quantile, computed as the
+                /// calibration computed it (the negative label's probability is `1 − p`). The set can
+                /// be empty or hold both. `None` without a calibration.
                 pub const fn prediction_set(p: &Prediction) -> Option<[bool; 2]> {
                     match CONFORMAL {
-                        Some(c) => Some([1.0 - p.probability >= 1.0 - c.quantile, p.probability >= 1.0 - c.quantile]),
+                        Some(c) => Some([
+                            1.0 - (1.0 - p.probability) <= c.quantile,
+                            1.0 - p.probability <= c.quantile,
+                        ]),
                         None => None,
                     }
                 }
             },
             Output::Multiclass { .. } => quote! {
                 /// Whether each class of [`Class::ALL`] is in the prediction set: a class is in it when
-                /// its probability is at least `1 − quantile`. `None` without a calibration.
+                /// its score, `1 − its probability`, is at most the quantile, computed as the
+                /// calibration computed it. `None` without a calibration.
                 pub const fn prediction_set(p: &Prediction) -> Option<[bool; N_OUTPUTS]> {
                     match CONFORMAL {
                         Some(c) => {
                             let mut set = [false; N_OUTPUTS];
                             let mut k = 0;
                             while k < N_OUTPUTS {
-                                set[k] = p.probabilities[k] >= 1.0 - c.quantile;
+                                set[k] = 1.0 - p.probabilities[k] <= c.quantile;
                                 k += 1;
                             }
                             Some(set)
@@ -2300,9 +2305,12 @@ impl Compiled {
             /// Predicts [`EXAMPLES`] and compares every result, bit for bit, with what
             /// `tabsmith-runtime` predicted for them when this crate was compiled. The compiler
             /// already did the same while it compiled; run this once on the target (a power-on
-            /// self test): it fails on a platform whose floating point differs, for example one
-            /// that flushes subnormals to zero. The examples pass through `black_box`, so that
-            /// the device computes them rather than the optimiser.
+            /// self test): it fails when the target computes one of the examples differently.
+            /// It checks what the examples exercise, not the floating-point unit as a whole: a
+            /// target that flushes subnormals to zero can pass it and still predict other inputs
+            /// differently, so the model assumes IEEE 754 arithmetic, subnormals included. The
+            /// examples pass through `black_box`, so that the device computes them rather than
+            /// the optimiser.
             pub fn self_check() -> ::core::result::Result<(), SelfCheckError> {
                 for (i, input) in EXAMPLES.iter().enumerate() {
                     let same = match predict(::core::hint::black_box(input)) {
@@ -2581,6 +2589,29 @@ mod tests {
                 assert_eq!(count_ident(code.clone(), "tabsmith_embedded"), 0, "{name}");
                 assert_eq!(count_ident(code, "facade"), by_default, "{name}");
             }
+        }
+    }
+
+    /// No fixture carries a calibration, so the compiled `prediction_set` is checked here, in
+    /// the code the macro generates: it must test the score the calibration ranks
+    /// (`tabsmith-workflow`'s `assurance.rs`), `1 − probability <= quantile`, with the negative
+    /// label's probability taken as `1 − p`, and not `probability >= 1 − quantile`, which a
+    /// rounding tie can decide the other way.
+    #[test]
+    fn the_prediction_set_tests_the_calibrations_score() {
+        let spaceless = |name: &str| {
+            let mut compiled = Compiled::load(&fixture(name), name).unwrap();
+            compiled.conformal = Some((0.1, 0.25));
+            let code = compiled.generate(&format_ident!("m"), false, true, &[]).to_string();
+            code.chars().filter(|c| !c.is_whitespace()).collect::<String>()
+        };
+        let binary = spaceless("binary-gbdt");
+        assert!(binary.contains("1.0-(1.0-p.probability)<=c.quantile"), "{binary}");
+        assert!(binary.contains("1.0-p.probability<=c.quantile"), "{binary}");
+        let multiclass = spaceless("imported-lightgbm-multiclass");
+        assert!(multiclass.contains("1.0-p.probabilities[k]<=c.quantile"), "{multiclass}");
+        for code in [&binary, &multiclass] {
+            assert!(!code.contains(">=1.0-c.quantile"), "the old comparison is back");
         }
     }
 

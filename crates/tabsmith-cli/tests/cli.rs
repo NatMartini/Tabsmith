@@ -844,6 +844,24 @@ fn audit_proves_refutes_and_says_why() {
     );
 }
 
+/// What a newcomer reads first: the help leads with importing, and serve's help names every
+/// route `serve.rs` answers, with the warning that the server has no authentication.
+#[test]
+fn help_leads_with_import_and_names_every_serve_route() {
+    let dir = tempfile::tempdir().unwrap();
+    let short = ok(dir.path(), &["-h"]);
+    assert!(short.starts_with("Import XGBoost and LightGBM models"), "{short}");
+    let commands = short.split("Commands:").nth(1).expect(&short);
+    assert!(commands.trim_start().starts_with("import"), "{short}");
+    let long = ok(dir.path(), &["--help"]);
+    assert!(long.contains("tabsmith import model.json --out bundles/xgb"), "{long}");
+    let serve = ok(dir.path(), &["serve", "--help"]);
+    for route in ["POST /predict", "GET /schema", "GET /health", "GET /stats", "POST /reload"] {
+        assert!(serve.contains(route), "{route} missing:\n{serve}");
+    }
+    assert!(serve.contains("no authentication"), "{serve}");
+}
+
 #[test]
 fn import_predicts_audits_and_refuses_what_it_cannot_reproduce() {
     let dir = tempfile::tempdir().unwrap();
@@ -854,10 +872,14 @@ fn import_predicts_audits_and_refuses_what_it_cannot_reproduce() {
     let out = ok(dir, &import);
     assert!(
         out.contains("imported XGBoost 3.4.1 (binary:logistic; 20 trees")
-            && out.contains("bit for bit")
+            && out.contains("bit for bit, for every input it accepts")
             && out.contains("refused in humidity, voltage_drop"),
         "{out}"
     );
+    // The hint leads with the README's main path, compiling the bundle into the code.
+    let compiled = out.find("tabsmith::model!(model, \"b\")").expect(&out);
+    let loaded = out.find("tabsmith::runtime::Predictor::load(\"b\"").expect(&out);
+    assert!(compiled < loaded, "{out}");
     // The same model again is the same bundle; --json says what was imported.
     assert!(ok(dir, &import).contains("already bundle"));
     let j = json(dir, &import);

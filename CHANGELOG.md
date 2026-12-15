@@ -8,13 +8,76 @@ Before 1.0, minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
+A patch release that corrects what 0.5.0 said about itself and fixes three small mismatches.
+What a compiled model or the runtime predicts does not change, except for LightGBM models with
+a threshold in LightGBM's zero band, and for conformal prediction sets at an exact rounding tie.
+
 ### Fixed
 
+- **LightGBM's zero band.** When LightGBM predicts dense input (a NumPy array or a DataFrame,
+  also CSC matrices and text files), its reader reads an input with |x| <= 1e-35 as 0 before it
+  compares: `RowPairFunctionFromDenseMatrix` keeps only values whose magnitude exceeds
+  `kZeroThreshold`, and NaN. The import rounded each threshold down without that band. So at a
+  split at -1.0000000180025095e-35 (minus `kZeroThreshold`), the one f32 input -1e-35 went left
+  where LightGBM's dense prediction sends it right, and a threshold in [0, kZeroThreshold) sent
+  the band's small positive inputs right where it sends them left. A threshold inside the band is
+  now moved past it the way the dense reader splits it. An ignored test checks every non-NaN f32
+  input against that rule at 13 thresholds in and around the band, and the note an import
+  writes names the band. LightGBM's CSR and Arrow readers compare raw values, so for those
+  inputs an input with 0 < |x| <= 1e-35 at a threshold inside the band can now take the other
+  branch, where 0.5.0 matched them. A zero-as-missing split at -kZeroThreshold whose default is
+  right, which LightGBM writes, is no longer refused: its threshold now sends the band the
+  default's way. Re-import a LightGBM model that has a threshold t with
+  -1.0000000180025095e-35 <= t < 1.0000000180025095e-35; the fixture models have none.
+- **An imported bundle declares the oldest runtime that reads it, 0.5.0,** not the version of
+  the command that imported it. An application locked to tabsmith 0.5.0 would have refused
+  every bundle a newer command imports (E_BUNDLE_INCOMPATIBLE). A re-import still gets a new
+  bundle id, because the manifest records the command's version.
+- **Conformal prediction sets use the calibration's own expression.** The calibration counts a
+  label as covered when 1 − its probability is at most the quantile; the runtime and compiled
+  models tested probability ≥ 1 − quantile, which a rounding tie can decide the other way
+  (probability 0.7 at quantile 0.3: 1 − 0.7 is 0.30000000000000004). All three now compute the
+  same score.
+- **Claims that went too far.**
+  - The self-check (`self_check()`, `SelfCheckError`, embedded-predict's `power_on_self_test`)
+    promised to catch a processor that flushes subnormal numbers to zero. Under x86's
+    flush-to-zero and denormals-are-zero modes it passes while other inputs change their bits:
+    it tests the bundle's examples, not the floating-point unit. The docs say so, and the README
+    lists IEEE 754 arithmetic, subnormals included, among the limits.
+  - "For every input" became "for every input it accepts" where the import and the README
+    promise XGBoost's margins bit for bit: a field may refuse missing values, and infinities are
+    refused.
+  - The README's comparison listed emlearn among the tools that run XGBoost or LightGBM models
+    on microcontrollers; emlearn generates C for scikit-learn's own trees and forests.
+  - The README now says that LightGBM's monotone constraints are not carried into the bundle.
 - **The release workflow builds the macOS binaries again.** GitHub retired the `macos-14` runner
   image, so both macOS builds of v0.5.0 were cancelled ("The configuration
   'macos-14-arm64-us-default' is not supported") and no v0.5.0 release was published. They run on
   `macos-latest` now, and the workflow can be started by hand with an existing tag: it builds that
-  tag's code with the current workflow, so the v0.5.0 release can still be built.
+  tag's code with the current workflow. That is how the v0.5.0 release was made.
+
+### Changed
+
+- **The command's help leads with importing.** `tabsmith -h` described a trainer of tabular
+  binary classifiers and listed `import` 17th of 19; it now leads with importing XGBoost and LightGBM
+  models and lists `import` first. After an import, a bundle build or `train`, the hint shows
+  `tabsmith::model!` first, then loading at run time through `tabsmith`'s `runtime` feature.
+  `serve --help` names every route, `GET /stats` and `POST /reload` included, and warns that the
+  server has no authentication or timeouts; a 404 lists `POST /reload` when it is enabled.
+- **The logistic function's monotonicity is a test.** `PROBABILITY_BOUNDS` and every rule about
+  a probability rest on the computed logistic function never decreasing from one f32 logit to
+  the next. A one-off probe in `reports/const` checked it; it is now an ignored test in
+  tabsmith-embedded over all 4,278,190,081 consecutive pairs (1.5 s in release on 32 threads),
+  with a must-fail twin that moves one probability in about a million down by one ulp. Both run
+  in `tools/verify.sh` and in a new workflow.
+- **A second workflow, "Extra checks"** (by hand and weekly), runs the exhaustive logistic test
+  on Linux, macOS and Windows, and the whole test suite on Linux arm64, which the release ships
+  binaries for but `ci.yml` does not test. It stays apart from `ci.yml`, whose badge the README
+  shows, until it has run green for a while.
+- The README's limits name what comes next: in 0.6, each split's own missing-value direction, as
+  XGBoost and LightGBM route it, then categorical splits.
 
 ## [0.5.0] - 2026-12-14
 
@@ -533,7 +596,8 @@ system with its evidence.
   run on Windows.
 - macOS is checked only by CI's Apple Silicon runners; nobody has run Tabsmith on a Mac by hand.
 
-[Unreleased]: https://github.com/NatMartini/Tabsmith/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/NatMartini/Tabsmith/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/NatMartini/Tabsmith/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/NatMartini/Tabsmith/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/NatMartini/Tabsmith/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/NatMartini/Tabsmith/compare/v0.2.0...v0.3.0

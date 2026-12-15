@@ -744,6 +744,75 @@ mod tests {
         assert!((sigmoid(2.0) + sigmoid(-2.0) - 1.0).abs() < 1e-15);
     }
 
+    /// The `f32` values in increasing order of `key`: key 0 is -NaN with the largest
+    /// payload, the last key +NaN, and -0 comes just before +0.
+    fn f32_of_key(key: u32) -> f32 {
+        f32::from_bits(if key & 0x8000_0000 != 0 { key & 0x7fff_ffff } else { !key })
+    }
+
+    /// How often `p` falls from one non-NaN `f32` logit to the next, over all 2^32 of them,
+    /// split across threads. Each part starts from the last non-NaN value before it, so
+    /// every consecutive pair is compared once.
+    fn falls(p: impl Fn(f32) -> f64 + Sync) -> u64 {
+        let parts = std::thread::available_parallelism().map_or(4, |n| n.get()).min(64) as u64;
+        let span = (1u64 << 32).div_ceil(parts);
+        let p = &p;
+        std::thread::scope(|s| {
+            let workers: std::vec::Vec<_> = (0..parts)
+                .map(|part| {
+                    s.spawn(move || {
+                        let start = part * span;
+                        let end = ((part + 1) * span).min(1 << 32);
+                        let mut prev = (0..start).rev().map(|k| f32_of_key(k as u32)).find(|z| !z.is_nan()).map(p);
+                        let mut n = 0u64;
+                        for key in start..end {
+                            let z = f32_of_key(key as u32);
+                            if z.is_nan() {
+                                continue;
+                            }
+                            let v = p(z);
+                            if prev.is_some_and(|q| v < q) {
+                                n += 1;
+                            }
+                            prev = Some(v);
+                        }
+                        n
+                    })
+                })
+                .collect();
+            workers.into_iter().map(|w| w.join().expect("worker")).sum()
+        })
+    }
+
+    /// PROBABILITY_BOUNDS and every rule about a probability rest on this: the logistic
+    /// function as `decode` computes it, `sigmoid(f64::from(z))`, never decreases from one
+    /// `f32` logit to the next. Checked on all 4,278,190,081 consecutive pairs of non-NaN
+    /// `f32`. Run it with
+    /// `cargo test --release -p tabsmith-embedded --lib -- --ignored sigmoid` (seconds on
+    /// many cores); CI's extra-checks workflow runs it on three systems.
+    #[test]
+    #[ignore = "exhaustive over 2^32 logits: seconds in release, far longer in debug"]
+    fn sigmoid_never_falls_between_consecutive_f32_logits() {
+        assert_eq!(falls(|z| sigmoid(f64::from(z))), 0);
+    }
+
+    /// The must-fail twin: a logistic function that moves one probability in about a
+    /// million down by one ulp is caught, so the check above does not pass by checking
+    /// nothing.
+    #[test]
+    #[ignore = "exhaustive over 2^32 logits: seconds in release, far longer in debug"]
+    fn sigmoid_mutant_that_falls_once_in_a_million_is_caught() {
+        let mutant = |z: f32| {
+            let p = sigmoid(f64::from(z));
+            if z.to_bits().is_multiple_of(1_000_003) && p > 0.0 {
+                f64::from_bits(p.to_bits() - 1)
+            } else {
+                p
+            }
+        };
+        assert!(falls(mutant) > 0);
+    }
+
     #[test]
     fn softmax_sums_to_one_and_argmax_takes_the_first_tie() {
         let mut p = [0.0; 3];

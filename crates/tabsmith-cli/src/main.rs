@@ -13,9 +13,12 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "tabsmith",
     version,
-    about = "Train, evaluate and ship tabular binary classifiers for Rust applications",
-    long_about = "Tabsmith turns a CSV/Parquet file into a verified model bundle that a Rust application loads with \
-tabsmith-runtime. One command:\n\n  tabsmith train customers.csv --target churned\n  tabsmith predict --input new.csv\n\nStep by step:\n\n  tabsmith init defect-model --sample-data\n  cd defect-model\n  tabsmith plan\n  tabsmith run\n  \
+    about = "Import XGBoost and LightGBM models, or train one from a CSV, as verified bundles for Rust applications",
+    long_about = "Tabsmith turns a model trained by XGBoost or LightGBM, or a CSV/Parquet file, into a verified model \
+bundle. A Rust application compiles the bundle into its code with tabsmith::model! or loads it with tabsmith-runtime.\n\n\
+Import a model:\n\n  tabsmith import model.json --out bundles/xgb --target defect --labels ok,defect\n\n\
+Or train one, in one command:\n\n  tabsmith train customers.csv --target churned\n  tabsmith predict --input new.csv\n\n\
+Or step by step:\n\n  tabsmith init defect-model --sample-data\n  cd defect-model\n  tabsmith plan\n  tabsmith run\n  \
 tabsmith compare\n  tabsmith evaluate --run run-002 --split test\n  tabsmith bundle build --run run-002\n  tabsmith bundle check bundles/run-002"
 )]
 pub struct Cli {
@@ -41,6 +44,34 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Turn a model trained by XGBoost (JSON) or LightGBM (text) into a bundle. XGBoost's
+    /// margins come out bit for bit, LightGBM's raw scores within a bound the import
+    /// reports. A field whose splits send a missing value left at some and right at others
+    /// refuses missing values rather than predict differently from the library.
+    Import {
+        /// The model file: XGBoost's `save_model("model.json")` or LightGBM's `save_model("model.txt")`.
+        model: std::path::PathBuf,
+        /// Bundle directory to create.
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// Bundle name (default: the model file's name without its extension).
+        #[arg(long)]
+        name: Option<String>,
+        /// Name of the predicted column.
+        #[arg(long, default_value = "target")]
+        target: String,
+        /// Class labels in the model's order, comma-separated: negative,positive (binary) or
+        /// one per class (multiclass). Default: 0,1,…
+        #[arg(long, value_delimiter = ',')]
+        labels: Vec<String>,
+        /// Input field names in the model's feature order, comma-separated. Default: the
+        /// model's own names, or XGBoost's f0,f1,… when it has none.
+        #[arg(long, value_delimiter = ',')]
+        features: Vec<String>,
+        /// Binary: the decision threshold on the probability (default 0.5).
+        #[arg(long)]
+        threshold: Option<f64>,
+    },
     /// Create a new project directory with tabsmith.toml.
     Init {
         /// Project directory to create.
@@ -203,12 +234,15 @@ pub enum Command {
         #[arg(long, value_delimiter = ',')]
         keep: Vec<String>,
     },
-    /// Serve a bundle over HTTP: POST /predict, GET /schema, GET /health.
+    /// Serve a bundle over HTTP: POST /predict, GET /schema, GET /health, GET /stats, and
+    /// POST /reload with --allow-reload. No authentication or timeouts: keep 127.0.0.1, or
+    /// put a proxy in front.
     Serve {
         /// Bundle directory (default: the project's newest evaluated bundle, or its newest bundle when none was evaluated).
         #[arg(long)]
         bundle: Option<std::path::PathBuf>,
-        /// Address to bind (use 0.0.0.0 to accept connections from other machines).
+        /// Address to bind (use 0.0.0.0 to accept connections from other machines; the server
+        /// has no authentication or timeouts, so put a proxy in front of it then).
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
         #[arg(long, default_value_t = 8080)]
@@ -258,34 +292,6 @@ A field without a condition takes any value the model accepts, realistic or not.
         /// Records for --stability: .csv, .parquet, .json or .jsonl.
         #[arg(long, value_name = "FILE", requires = "stability")]
         input: Option<std::path::PathBuf>,
-    },
-    /// Turn a model trained by XGBoost (JSON) or LightGBM (text) into a bundle. XGBoost's
-    /// margins come out bit for bit, LightGBM's raw scores within a bound the import
-    /// reports. A field whose splits send a missing value left at some and right at others
-    /// refuses missing values rather than predict differently from the library.
-    Import {
-        /// The model file: XGBoost's `save_model("model.json")` or LightGBM's `save_model("model.txt")`.
-        model: std::path::PathBuf,
-        /// Bundle directory to create.
-        #[arg(long)]
-        out: std::path::PathBuf,
-        /// Bundle name (default: the model file's name without its extension).
-        #[arg(long)]
-        name: Option<String>,
-        /// Name of the predicted column.
-        #[arg(long, default_value = "target")]
-        target: String,
-        /// Class labels in the model's order, comma-separated: negative,positive (binary) or
-        /// one per class (multiclass). Default: 0,1,…
-        #[arg(long, value_delimiter = ',')]
-        labels: Vec<String>,
-        /// Input field names in the model's feature order, comma-separated. Default: the
-        /// model's own names, or XGBoost's f0,f1,… when it has none.
-        #[arg(long, value_delimiter = ',')]
-        features: Vec<String>,
-        /// Binary: the decision threshold on the probability (default 0.5).
-        #[arg(long)]
-        threshold: Option<f64>,
     },
     /// Write a static HTML + JSON report of the project to .tabsmith/reports/.
     Report,

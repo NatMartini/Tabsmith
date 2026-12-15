@@ -196,6 +196,10 @@ fn an_imported_bundle_is_the_same_bundle_twice() {
     let b = import_model(&model, &opts).unwrap();
     assert!(!a.already_existed && b.already_existed);
     assert_eq!(a.manifest.bundle_id, b.manifest.bundle_id);
+    // Not this command's version: an application locked to 0.5.0 loads what a later 0.5.x
+    // imports.
+    assert_eq!(a.manifest.runtime.min_runtime_version, "0.5.0");
+    assert_eq!(tabsmith_workflow::import::MIN_RUNTIME_VERSION, "0.5.0");
     // Another name is another bundle; the directory is taken.
     let other = ImportOptions {
         name: Some("other".into()),

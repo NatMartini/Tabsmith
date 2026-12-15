@@ -682,7 +682,9 @@ something only when an input encodes to it.
   so the closed boxes cover the region.
 - Per tree, the leaves a box reaches lie in `Trees::leaf_range`, which D16 proves for the trees of
   a compiled model, and the sums keep their order through rounding (D16's lemmas).
-- The computed logistic function never decreases between `f32` logits (all 2^32 checked, D17)
+- The computed logistic function never decreases between `f32` logits (all 2^32 checked, D17;
+  since 0.5.1 the check is a test, `kernels::tests::sigmoid_never_falls_between_consecutive_f32_logits`,
+  with a must-fail twin, run by `tools/verify.sh` and CI's extra-checks workflow)
   and `mean + std * z` rounds monotonically, so a bound on one side settles a binary or
   regression claim exactly. A multiclass label needs a margin of 10⁻⁶ between outputs unless
   the box's outputs are one point; above it no rounding of the softmax reverses the order.
@@ -748,7 +750,9 @@ adds f64 leaves in f64 and sends `x <= t` left.
   from Linux XGBoost's bits everywhere.
 - Where exactness is impossible, bound it and say so. LightGBM's leaves are f64 and the format's
   are f32: the import computes a bound for each model and reports it, and thresholds are rounded
-  down so that every f32 input takes LightGBM's branch.
+  down, after LightGBM's zero band (its dense reader reads |x| <= 1e-35 as 0), so that every f32
+  input takes the branch LightGBM's dense prediction takes (its CSR and Arrow readers compare raw
+  values).
 - Where neither works, refuse. A missing value that the splits of one field send both ways has
   no single imputation: that field refuses missing values (`MissingRule::Refuse`) instead of
   getting a prediction the library would not give. Categorical splits, other links, random
@@ -803,4 +807,4 @@ adds f64 leaves in f64 and sends `x <= t` left.
 | D16 | 树逐棵证明，并在代码上证明 | `kani` 选项为每棵树生成两个证明，树的下标是常量：代码与运行时的遍历逐位相同；任何区域里的任何一行都落在 `Trees::leaf_range` 内。范围在代码上证明（下标全是常量，约 5 秒、130 MB），在遍历上要 82 秒、超过 7 GB；数组形式的树只在证明里生成代码。从单棵树到求和靠 `tabsmith-embedded` 里三条用 Kani 证明的舍入引理（不在 CI 里）。四个必须失败的证明防止证明变得空洞。代价：遍历证明随整个集成的节点数增长（854 个节点约 7 秒，3,610 个约 32 秒）；`outputs` 的加法顺序靠构造和测试，没有证明 |
 | D17 | 整个预测都是 `const fn`，编译器在示例上检查它 | 预测用到的每个内核都是 `const fn`；`exp` 是 libm 0.2.16 的算法（FreeBSD 的 e_exp.c）逐个运算的移植，对全部 2^32 个 f32 输入与 libm 逐位相同，tabsmith-embedded 因此没有任何依赖。生成的 `features`、`outputs`、`decode`、`predict` 对所有模型和两种树形式都是 `const fn`，生成的模块里有一条常量断言：编译器自己预测模型包的每个示例，必须得到运行时的位，否则不能编译。能返回 NaN 的内核都返回同一个 NaN（x86 上 `inf - inf` 给 `-NaN`，编译器和 ARM 给 `+NaN`）。编译后的预测快了 8% 到 37%，数组遍历慢了 3% 到 6%，编译期检查在 16.9 万个节点上只多 0.2 秒 |
 | D18 | 规则在输入区域上证明，类别保持独热，每个答案都按自己的标准复核 | 规则是一行文本 `条件 => 结论`，在 `tabsmith audit`、`Predictor::audit` 和 `model!(…, rule(…))` 中相同；搜索把区域切成特征盒子，类别的槽位保持独热（一个槽位为 1 时同类别其他槽位为 0，全为 0 只在模型包忽略未见类别时允许）。树是精确的：每棵树只到达同一个值的叶子时盒子就是一个预测，所以结果要么是证明、要么是反例，除非预算用完；网络用区间界证明、用盒子中心和线性化指向的角点找反例。反例是用 `predict_one` 真实预测过的记录；证明是证书，报告前用 `rules::Walk` 和内核的界复核，`model!` 还让编译器再走一遍；规则不成立或未定都不能编译。预算按盒子数计，所以每台机器答案相同。Kani 证明切分把盒子里的每个输入都留在它的值选择的一侧、且这一侧不会被当成空；一个测试在 400 个随机小集成的每个阈值格子上逐行对照。代价：搜索时间随集成大小和结论离真实值的远近增长（Adult 的 155 棵树上，24,587 到 338,266 个盒子的证明要 0.8 到 8 秒）；编译器约每个节点每个盒子 3 微秒，超过一百万（约 3 秒）的证明改在宏展开时复核；“每个输入”指 `predict` 接受的输入，不只是现实的输入 |
-| D19 | 导入的模型复现库的算术，做不到就拒绝 | XGBoost 的阈值变成紧挨其下方的 f32（`s.next_down()`），对每个 f32 输入与 `x < s` 切分相同；浮点数从十进制文本直接解析成 f32，不经过 f64；模型可以声明 `"sum": "f32"`，运行时、编译后的代码、编译器的常量求值、界和规则引擎都按这种方式相加叶子。二分类起点 `-logf(1/p - 1)` 用移植自 Arm 的 glibc `logf`，在全部 2,139,095,039 个正有限 f32 上与 glibc 相同（正确舍入值与 glibc 有 416,909 个不同，Windows CRT 有 501,924 个），模型包存下结果，任何平台都从 Linux 上 XGBoost 的位开始。LightGBM 的叶子是 f64，无法精确，就为每个模型算出并报告误差界，阈值向下舍入使每个 f32 输入走同一分支。一个字段的切分把缺失值两边都送时没有单一的填补值，该字段拒收缺失值；类别切分、其他链接函数、随机森林、dart 都会说明原因并拒绝。证据：三个 XGBoost 模型（300 和 1,200 棵树）的 270,980 行逐位一致；被拒绝的做法包括调用 C API、格式里存 f64 叶子、用正确舍入的 `logf`（证据中 12,000 个 margin 会有 1,498 个差一个 ulp）、在方向不一致时仍然填补，以及（暂时）每个切分自带缺失方向 |
+| D19 | 导入的模型复现库的算术，做不到就拒绝 | XGBoost 的阈值变成紧挨其下方的 f32（`s.next_down()`），对每个 f32 输入与 `x < s` 切分相同；浮点数从十进制文本直接解析成 f32，不经过 f64；模型可以声明 `"sum": "f32"`，运行时、编译后的代码、编译器的常量求值、界和规则引擎都按这种方式相加叶子。二分类起点 `-logf(1/p - 1)` 用移植自 Arm 的 glibc `logf`，在全部 2,139,095,039 个正有限 f32 上与 glibc 相同（正确舍入值与 glibc 有 416,909 个不同，Windows CRT 有 501,924 个），模型包存下结果，任何平台都从 Linux 上 XGBoost 的位开始。LightGBM 的叶子是 f64，无法精确，就为每个模型算出并报告误差界，阈值按 LightGBM 的零值区间（它读取稠密输入时把 |x| <= 1e-35 读成 0）调整后向下舍入，使每个 f32 输入走 LightGBM 稠密预测的分支（CSR 和 Arrow 输入按原值比较）。一个字段的切分把缺失值两边都送时没有单一的填补值，该字段拒收缺失值；类别切分、其他链接函数、随机森林、dart 都会说明原因并拒绝。证据：三个 XGBoost 模型（300 和 1,200 棵树）的 270,980 行逐位一致；被拒绝的做法包括调用 C API、格式里存 f64 叶子、用正确舍入的 `logf`（证据中 12,000 个 margin 会有 1,498 个差一个 ulp）、在方向不一致时仍然填补，以及（暂时）每个切分自带缺失方向 |

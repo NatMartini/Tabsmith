@@ -1,9 +1,13 @@
 //! LightGBM's text model (`booster.save_model("model.txt")`).
 //!
-//! LightGBM compares f64 inputs with f64 thresholds and adds f64 leaves in f64. The bundle
-//! holds f32 values: each threshold rounded down, which splits every f32 input as LightGBM
-//! does, and each leaf rounded to the nearest f32, which moves the outputs by a bound the
-//! import computes.
+//! LightGBM compares f64 inputs with f64 thresholds and adds f64 leaves in f64; the reader
+//! of dense input (a NumPy array or a DataFrame, also CSC matrices and text files) first reads
+//! an input with |x| <= `kZeroThreshold` (1e-35) as 0. The bundle holds f32 values: each
+//! threshold, moved past that zero band where it lies inside it, then rounded down, which
+//! splits every f32 input as LightGBM's dense prediction does; and each leaf rounded to the
+//! nearest f32, which moves the outputs by a bound the import computes. LightGBM's CSR and
+//! Arrow readers compare raw values instead, so there an input with 0 < |x| <= 1e-35 at a
+//! threshold inside the band can take the other branch.
 
 use std::collections::HashMap;
 
@@ -21,6 +25,25 @@ fn round_down(t: f64) -> f32 {
     let f = t as f32;
     let f = if f64::from(f) > t { f.next_down() } else { f };
     f.min(f32::MAX)
+}
+
+/// The threshold that splits LightGBM's inputs as its dense reader does. That reader reads
+/// an input with |x| <= `ZERO` as 0 before it compares (`RowPairFunctionFromDenseMatrix` in
+/// `c_api.cpp` keeps only values with |x| > `kZeroThreshold`, and NaN; the CSC and file
+/// readers do the same, the CSR and Arrow readers do not), so a threshold inside the band
+/// splits the whole band as it splits 0: one in [-ZERO, 0) sends the band right, which
+/// `x <=` the f32 just under -1e-35 reproduces, and one in [0, ZERO) sends it left, which
+/// `x <= ZERO` reproduces. Elsewhere the band is on the side 0 is on anyway, and the
+/// threshold stays. Rounded down, it splits every f32 input as LightGBM's dense prediction
+/// does.
+fn effective(t: f64) -> f64 {
+    if (-ZERO..0.0).contains(&t) {
+        f64::from((-(ZERO as f32)).next_down())
+    } else if (0.0..ZERO).contains(&t) {
+        ZERO
+    } else {
+        t
+    }
 }
 
 fn list<T: std::str::FromStr>(kv: &HashMap<&str, &str>, key: &str, len: usize, t: usize) -> Result<Vec<T>> {
@@ -174,7 +197,7 @@ pub(super) fn parse(text: &str) -> Result<Forest> {
             "LightGBM's leaves are f64; the bundle holds the nearest f32, so its outputs differ from LightGBM's raw scores by at most {:.2e} for inputs that are f32 values",
             forest.max_output_difference
         ),
-        "thresholds are rounded down to f32: every input that is an f32 value takes LightGBM's branch".into(),
+        "thresholds are rounded down to f32 after LightGBM's zero band (its dense reader, for a NumPy array or a DataFrame, reads |x| <= 1e-35 as 0): every input that is an f32 value takes the branch LightGBM's dense prediction takes; its CSR and Arrow readers compare raw values, so an input with 0 < |x| <= 1e-35 can differ there".into(),
     ];
     Ok(forest)
 }
@@ -240,11 +263,13 @@ fn tree(kv: &HashMap<&str, &str>, t: usize, n_features: usize) -> Result<(Vec<No
         let default_left = d & 2 != 0;
         // A missing value: as 0 (missing type None), by the default (NaN), or as zero, which
         // goes by the default however it compares (Zero): kept only when the default is where
-        // the threshold sends values near 0 anyway.
+        // the threshold sends values near 0 anyway. The stored threshold (`effective`) sends
+        // the whole zero band the way it sends 0: left when th >= 0 (-0.0 included), right
+        // when th < 0, so those are the splits whose default it reproduces.
         let missing_left = match (d >> 2) & 3 {
             0 => 0.0 <= th,
             2 => default_left,
-            1 if (default_left && th >= ZERO) || (!default_left && th < -ZERO) => default_left,
+            1 if (default_left && th >= 0.0) || (!default_left && th < 0.0) => default_left,
             1 => {
                 return Err(unsupported(format!(
                     "tree {t} sends zero against its threshold (zero_as_missing=true); Tabsmith compares every value with the threshold"
@@ -254,7 +279,7 @@ fn tree(kv: &HashMap<&str, &str>, t: usize, n_features: usize) -> Result<(Vec<No
         };
         nodes.push(Node::Split {
             feature: f,
-            threshold: round_down(th),
+            threshold: round_down(effective(th)),
             missing_left,
             left: child(left[i])?,
             right: child(right[i])?,
@@ -277,6 +302,98 @@ mod tests {
         }
         assert_eq!(round_down(-1e300), f32::NEG_INFINITY);
         assert_eq!(round_down(2.5), 2.5);
+    }
+
+    /// LightGBM's decision for a non-NaN input, as its C API reads it: |x| <= kZeroThreshold
+    /// becomes 0 (`RowPairFunctionFromDenseMatrix`), then `x <= t` in f64 (`tree.h`).
+    fn lightgbm_goes_left(x: f32, t: f64) -> bool {
+        let v = f64::from(x);
+        let v = if v.abs() <= ZERO { 0.0 } else { v };
+        v <= t
+    }
+
+    /// Thresholds in and around the zero band, where rounding down alone goes wrong: the
+    /// common split at -1.0000000180025095e-35 (-kZeroThreshold) used to send the f32 input
+    /// -1e-35, which LightGBM reads as 0, to the left.
+    const BAND: [f64; 13] = [
+        -ZERO,
+        ZERO,
+        -2.0 * ZERO,
+        2.0 * ZERO,
+        -0.5 * ZERO,
+        0.5 * ZERO,
+        0.0,
+        -0.0,
+        -1e-36,
+        1e-36,
+        -1e-30,
+        0.5,
+        -73.94295000000001,
+    ];
+
+    #[test]
+    fn the_zero_band_splits_like_lightgbm() {
+        let inputs = [
+            -1e-35f32,
+            1e-35,
+            -1e-36,
+            1e-36,
+            0.0,
+            -0.0,
+            -2e-35,
+            2e-35,
+            f32::from_bits(1),
+            -f32::from_bits(1),
+        ];
+        for t in BAND {
+            let stored = round_down(effective(t));
+            for x in inputs {
+                assert_eq!(
+                    x <= stored,
+                    lightgbm_goes_left(x, t),
+                    "threshold {t:e}, input {x:e}, stored {stored:e}"
+                );
+            }
+        }
+        // The case that motivated it: -1e-35 reads as 0, which a split at -kZeroThreshold
+        // sends right.
+        assert!(-1e-35f32 > round_down(effective(-ZERO)));
+        assert!(-1e-35f32 <= round_down(-ZERO), "rounding down alone sends it left");
+    }
+
+    /// Every non-NaN f32 input (all 2^32 bit patterns) at the thresholds of `BAND`: the stored
+    /// threshold sends it the way the rule of LightGBM's reader does. Run with
+    /// `cargo test --release -p tabsmith-workflow --lib -- --ignored every_f32_input`.
+    #[test]
+    #[ignore = "exhaustive over 2^32 inputs; seconds in release, far longer in debug"]
+    fn every_f32_input_takes_lightgbms_branch_in_the_zero_band() {
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(64) as u64;
+        let chunk = (1u64 << 32).div_ceil(threads);
+        let failures: u64 = std::thread::scope(|s| {
+            let workers: Vec<_> = (0..threads)
+                .map(|w| {
+                    s.spawn(move || {
+                        let stored: Vec<f32> = BAND.iter().map(|&t| round_down(effective(t))).collect();
+                        let mut bad = 0u64;
+                        let end = ((w + 1) * chunk).min(1 << 32);
+                        for bits in w * chunk..end {
+                            let x = f32::from_bits(bits as u32);
+                            if x.is_nan() {
+                                continue;
+                            }
+                            for (&t, &s) in BAND.iter().zip(&stored) {
+                                if (x <= s) != lightgbm_goes_left(x, t) {
+                                    bad += 1;
+                                }
+                            }
+                        }
+                        bad
+                    })
+                })
+                .collect();
+            workers.into_iter().map(|h| h.join().expect("worker")).sum()
+        });
+        assert_eq!(failures, 0);
     }
 
     #[test]
@@ -309,6 +426,13 @@ mod tests {
         assert!(parse(&model("6", "regression")).is_ok());
         // Zero as missing, default right although zero is left of the threshold: refused.
         assert!(parse(&model("4", "regression")).is_err());
+        // The split LightGBM writes for zero as missing at -kZeroThreshold, default right: the
+        // stored threshold sends the whole zero band right, as the default does, so it is kept.
+        let at_minus_zero = model("4", "regression").replace("threshold=0.5", "threshold=-1.0000000180025095e-35");
+        let f = parse(&at_minus_zero).unwrap();
+        assert!(-1e-35f32 > f.threshold[0] && -2e-35f32 <= f.threshold[0], "{:e}", f.threshold[0]);
+        // The same split with default left would send the zero band against its default: refused.
+        assert!(parse(&at_minus_zero.replace("decision_type=4", "decision_type=6")).is_err());
         assert!(parse(&model("2", "binary sigmoid:2")).is_err());
         assert!(parse(&model("2", "poisson")).is_err());
         assert!(parse(&model("3", "regression")).is_err());

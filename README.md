@@ -43,7 +43,7 @@ the library:
 ```sh
 tabsmith import model.json --out bundles/xgb --target defect --labels ok,defect
 #   imported XGBoost 3.4.1 (binary:logistic; 300 trees, 28240 nodes, 15 features) as bundle b-… at bundles/xgb
-#   outputs: the library's margins, bit for bit, for every input (inputs are rounded to f32 as it rounds them)
+#   outputs: the library's margins, bit for bit, for every input it accepts (inputs are rounded to f32 as it rounds them)
 #   missing values: refused in humidity, voltage_drop (their splits send one both ways); accepted in the other 13 fields
 #   self-check: passed (5 examples)
 cargo add tabsmith
@@ -75,7 +75,7 @@ What you get:
   way, with `kani`, and CI builds it for a Cortex-M4F microcontroller and for WebAssembly and runs
   its proofs.
 - **XGBoost's margins, bit for bit.** `defects::outputs` gives what `predict(…, output_margin=True)`
-  gives, to the last bit, for every input, as XGBoost computes it on Linux. A binary model's
+  gives, to the last bit, for every input it accepts, as XGBoost computes it on Linux. A binary model's
   starting margin goes through the C library's `logf`, which the Windows C runtime rounds
   differently on some inputs. So XGBoost on Windows, or with another C library (macOS was not
   measured), can start such a model one ulp away; the bundle keeps Linux's margin on every
@@ -99,12 +99,18 @@ Its limits:
 
 - **LightGBM within a bound.** Its leaves are f64 and the bundle's f32, so its raw scores come
   within a bound the import computes and prints (2.3e-5 for a binary model of 300 trees, where
-  7e-7 was measured), for inputs that are f32 values.
+  7e-7 was measured), for inputs that are f32 values. Its monotone constraints are not carried
+  into the bundle.
 - **Refused, with the reason:** categorical splits, `dart`, `gblinear`, random forests, outputs
   through another link (such as `reg:logistic`), ranking and the binary `.ubj` format, among
   others ([the full list](docs/import.md#what-it-imports)). A field whose splits send a missing
   value left at some and right at others refuses missing values
-  ([why](docs/import.md#missing-values)).
+  ([why](docs/import.md#missing-values)). Next, in 0.6: each split's own missing-value direction,
+  as XGBoost and LightGBM route it; then categorical splits.
+- **IEEE 754 arithmetic is assumed, subnormal numbers included.** A compiled model's
+  `self_check()` compares the bundle's examples bit for bit on the device, but it tests those
+  examples, not the floating-point unit: a processor that flushes subnormals to zero can pass it
+  and still predict other inputs differently.
 - **Proofs grow with the model.** A range proof takes seconds at any size, but a walk proof grows
   with the whole ensemble: per tree, about 7 s and 1.3 GB for an ensemble of 854 nodes, and 32 s
   and 5.7 GB for one of 3,610. No model above 3,610 nodes has been proved yet. By the measured
@@ -571,7 +577,7 @@ promises: LightGBM gave two different models in two runs at the same thread coun
 | **[linfa](https://github.com/rust-ml/linfa), [smartcore](https://github.com/smartcorelib/smartcore)** | machine-learning algorithm collections in Rust, in the spirit of scikit-learn | They give you algorithms; Tabsmith gives you the workflow around them: splits with leakage checks, one preprocessing implementation, the test-set ledger, bundles, exact resume, conformal intervals, and a model compiled into `no_std` code with proofs. Tabsmith does not aim to offer every algorithm |
 | **[Burn](https://burn.dev), [candle](https://github.com/huggingface/candle)** | deep-learning frameworks in Rust | Tabsmith trains its networks with Burn and would be a user of either. Its runtime depends on neither: inference is a few hundred lines of its own kernels (tabsmith-embedded), shared with the compiled models |
 | **[PyO3](https://pyo3.rs), ONNX runtimes** | call Python from Rust, or run exported models | Both keep the model outside Rust's type system. Tabsmith's `model!` makes the model's contract types and its weights constants, so a misspelled field or category does not compile, and the compiler can bound the outputs and generate the proofs |
-| **`xgb`, `lightgbm3`, `gbdt`, `ort`; m2cgen, emlearn, TL2cgen** | run gradient-boosted trees trained in Python: from Rust, as generated Rust source (m2cgen), or on microcontrollers through generated C (emlearn, TL2cgen, m2cgen) | Tabsmith is one more way to do this, not the only one. What it brings together: XGBoost's margins bit for bit, `no_std` Rust that allocates nothing, output bounds the compiler computes, and Kani proofs. No measured comparison with these tools exists yet |
+| **`xgb`, `lightgbm3`, `gbdt`, `ort`; m2cgen, TL2cgen; emlearn** | run gradient-boosted trees trained in Python: from Rust, as generated Rust source (m2cgen), or on microcontrollers through generated C (TL2cgen, m2cgen). emlearn generates C for scikit-learn's own decision trees and forests, not for XGBoost or LightGBM models | Tabsmith is one more way to do this, not the only one. What it brings together: XGBoost's margins bit for bit, `no_std` Rust that allocates nothing, output bounds the compiler computes, and Kani proofs. No measured comparison with these tools exists yet |
 
 ## How it works
 
@@ -598,7 +604,7 @@ Every step has a step-by-step command too (`tabsmith plan`, `run`, `compare`,
 
 ## Status
 
-Tabsmith 0.5 is young. What is solid and tested (318 automated tests and 17 doctests,
+Tabsmith 0.5 is young. What is solid and tested (322 automated tests and 17 doctests,
 including process-level ones that drive the real binary, and property tests): the
 workflow above for all three tasks, exact resume, bundles and the runtime, models
 compiled into code (with [Kani proofs](reports/kani/) that their prediction never panics, and

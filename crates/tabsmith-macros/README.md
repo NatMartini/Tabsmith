@@ -50,8 +50,10 @@ When the crate compiles, `model!`:
   the structure with constant assertions: every split reads a real feature and points
   forward inside its own tree;
 - **records what the runtime predicts** for the bundle's examples. `self_check()`
-  replays them on the target and compares bit for bit, to catch a platform whose
-  floating point differs;
+  replays them on the target and compares bit for bit, to catch a platform that computes
+  one of them differently. It checks the examples, not the floating-point unit: a platform
+  that flushes subnormal numbers to zero can pass it, and the model assumes IEEE 754
+  arithmetic, subnormals included;
 - **lets the compiler run the model.** `predict` and its stages are `const fn`s, and so is
   every kernel they call. A constant assertion in the module makes the compiler predict the
   bundle's examples and get the runtime's bits, or the crate does not compile; your own

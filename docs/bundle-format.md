@@ -29,7 +29,8 @@ The two optional files are written when the project's data is still available at
 build time (they are computed on the validation split) and listed in the manifest like
 every other file. With `conformal.json`, every prediction carries an `interval`
 (regression: `value ± quantile`, in the target's units) or a `prediction_set`
-(classification: the labels whose probability is at least `1 − quantile`); on rows
+(classification: the labels whose score, `1 − probability`, is at most `quantile`, computed
+as the calibration computed it); on rows
 distributed like the calibration rows the truth lies inside with probability about
 `1 − alpha` (0.1 by default). The calibration rows also selected the model, so the
 guarantee is approximate; the test split is not touched. `importance.json` lists every
@@ -49,7 +50,7 @@ trained under. A loader checks that every tree keeps them (at each split on a
 constrained feature, every leaf on the lesser side is at most every leaf on the greater
 side) and refuses the bundle otherwise, so the claim cannot be edited in. Such a bundle
 records `min_runtime_version` 0.2.0, because the 0.1.0 runtime rejects the unknown
-field; every other bundle keeps 0.1.0.
+field; every other bundle Tabsmith trains keeps 0.1.0.
 
 Two fields describe models imported from other libraries, and are left out otherwise, so
 every other bundle keeps its bytes and its id. A tree model's `sum` is `f32` when its
@@ -59,8 +60,8 @@ once, `f64`, the default). A numeric feature's `missing` in `transform.json` is 
 no single value takes the way the model's splits send a missing value: a record without the
 field is refused (`E_INVALID_VALUE`) instead of imputed, and the field is not `nullable`. A
 runtime that does not know these fields refuses the bundle (unknown field) rather than add or
-impute differently, and an imported bundle records the version that wrote it as
-`min_runtime_version`.
+impute differently, and an imported bundle records `min_runtime_version` 0.5.0, the first
+runtime that knows these fields, whichever version imported it.
 
 A tree model's output starts from `base_score` (or `base_scores[k]`) and adds one leaf
 per tree; with K outputs, tree `t` adds to output `t % K`. The model config's `output`
@@ -148,10 +149,10 @@ ignored.
 
 两个可选文件在构建模型包时项目数据仍在的情况下写入，并像其他文件一样列入 manifest：`conformal.json`（在验证集上做的 split conformal 校准：alpha、分位数、方法）
 和 `importance.json`（各输入字段的置换重要性）。有 `conformal.json` 时，每条预测都带 `interval`（回归：`value ± quantile`，目标单位）或 `prediction_set`
-（分类：概率不低于 `1 − quantile` 的标签）；在与校准行同分布的行上，真值落在其中的概率约为 `1 − alpha`（默认 0.1）。校准行同时也选择了模型，所以这个保证是近似的；
+（分类：得分 `1 − 概率` 不超过 `quantile` 的标签，得分按校准时的算法计算）；在与校准行同分布的行上，真值落在其中的概率约为 `1 − alpha`（默认 0.1）。校准行同时也选择了模型，所以这个保证是近似的；
 测试集不会被动用。树模型的 `model.config.json` 可以带 `monotone`（每个特征一个符号）：训练时遵守的单调约束，加载器会检查每棵树是否真的遵守，否则拒绝加载。
 
-两个字段只出现在从其他库导入的模型中，其他模型包都不写，所以字节和 id 都不变。树模型的 `sum` 为 `f32` 时，叶子按 XGBoost 的方式相加：每个输出从舍入到 f32 的起始值开始，按树的顺序在 f32 中逐棵相加（Tabsmith 自己的树在 f64 中相加、最后舍入一次，即默认的 `f64`）。`transform.json` 中数值特征的 `missing` 为 `refuse` 时，表示没有单个值能沿模型切分送缺失值的方向走：缺这个字段的记录被拒绝（`E_INVALID_VALUE`），而不是被填补，该字段也不是 `nullable`。不认识这两个字段的运行时会拒绝加载（未知字段），而不是用不同的方式相加或填补；导入的模型包把写出它的版本记为 `min_runtime_version`。
+两个字段只出现在从其他库导入的模型中，其他模型包都不写，所以字节和 id 都不变。树模型的 `sum` 为 `f32` 时，叶子按 XGBoost 的方式相加：每个输出从舍入到 f32 的起始值开始，按树的顺序在 f32 中逐棵相加（Tabsmith 自己的树在 f64 中相加、最后舍入一次，即默认的 `f64`）。`transform.json` 中数值特征的 `missing` 为 `refuse` 时，表示没有单个值能沿模型切分送缺失值的方向走：缺这个字段的记录被拒绝（`E_INVALID_VALUE`），而不是被填补，该字段也不是 `nullable`。不认识这两个字段的运行时会拒绝加载（未知字段），而不是用不同的方式相加或填补；导入的模型包把 `min_runtime_version` 记为 0.5.0，即第一个认识这两个字段的运行时，不随导入它的命令的版本变化。
 
 `evaluation.json` 和 manifest 中的 `evaluation_status`：`evaluated`（在 `tabsmith evaluate --run <id> --split test` 之后构建，或者来自一个与同一数据版本上已评估 Run 权重完全相同的 Run）或 `unevaluated-candidate`（使用 `--allow-unevaluated` 构建），或 `imported`（由 `tabsmith import` 生成，此时 `evaluation.json` 没有 `valid` 指标）。不带 `--bundle` 时，`tabsmith predict` 和 `tabsmith serve` 使用项目中最新的 `evaluated` 模型包；只有在没有任何已评估模型包时才使用候选包。
 

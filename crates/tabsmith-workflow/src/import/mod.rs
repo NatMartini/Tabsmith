@@ -11,8 +11,10 @@
 //! bundle says so ([`LeafSum::F32`]) and the runtime adds them the same way.
 //!
 //! LightGBM's leaves are f64; the bundle holds the nearest f32, so its outputs come out
-//! within a bound the import computes and reports. Its thresholds are rounded down to f32,
-//! which splits every input that is an f32 value as LightGBM does.
+//! within a bound the import computes and reports. Its thresholds are moved past LightGBM's
+//! zero band (its dense reader reads |x| <= 1e-35 as 0) where they lie inside it, then rounded
+//! down to f32, which splits every input that is an f32 value as LightGBM's dense prediction
+//! (a NumPy array or a DataFrame) does; its CSR and Arrow readers compare raw values.
 //!
 //! Missing values: each split of a library's tree sends a missing value left or right. When
 //! one value takes the missing value's way at every split on its feature, the import imputes
@@ -48,6 +50,10 @@ use crate::project::{fresh_dir, read_json, write_atomic, write_json};
 
 /// `evaluation_status` of an imported bundle: Tabsmith did not evaluate the model.
 pub const IMPORTED: &str = "imported";
+
+/// `min_runtime_version` of an imported bundle: 0.5.0, the first runtime that reads the
+/// `sum` and `missing: refuse` fields an import writes.
+pub const MIN_RUNTIME_VERSION: &str = "0.5.0";
 
 /// The most input fields an imported model may declare. A file may declare counts it does
 /// not back; nothing is sized by a declared count beyond this, or beyond what the file holds.
@@ -707,8 +713,11 @@ fn write_bundle(f: Forest, opts: &ImportOptions, name: &str, sha256: String) -> 
                 evaluation_id: None,
             },
             runtime: RuntimeRequirements {
-                // `sum` and `missing` are new in this version: older runtimes refuse them.
-                min_runtime_version: TABSMITH_VERSION.into(),
+                // The oldest runtime that reads what an import writes: `sum` and `missing:
+                // refuse` arrived in 0.5.0, and older runtimes refuse them. A fixed version, not
+                // this one's, so that applications locked to an earlier 0.5.x still load the
+                // bundles a newer command imports. Raise it only with a new format field.
+                min_runtime_version: MIN_RUNTIME_VERSION.into(),
                 transform_version: TRANSFORM_VERSION.into(),
                 model_format: config.format.clone(),
                 devices: vec!["cpu".into()],

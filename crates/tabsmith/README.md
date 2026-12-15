@@ -48,7 +48,7 @@ dependency it needs.
 ## What you get
 
 - **XGBoost's margins, bit for bit.** `outputs` gives what XGBoost's
-  `predict(…, output_margin=True)` gives, to the last bit, for every input, as XGBoost computes
+  `predict(…, output_margin=True)` gives, to the last bit, for every input it accepts, as XGBoost computes
   it on Linux. A binary model's starting margin goes through the C library's `logf`, which the
   Windows C runtime rounds differently on some inputs. So XGBoost on Windows, or with another C
   library (macOS was not measured), can start such a model one ulp away; the bundle keeps

@@ -78,7 +78,9 @@ const _: () = {
 };
 
 /// Checks the three models against the runtime's predictions recorded at compile time.
-/// Run it once at start-up: it fails on a platform whose floating point differs.
+/// Run it once at start-up: it fails when the device computes one of the examples
+/// differently. It is not a test of the floating-point unit; the models assume IEEE 754
+/// arithmetic, subnormals included.
 pub fn power_on_self_test() -> Result<(), SelfCheckError> {
     defects::self_check()?;
     defects_mlp::self_check()?;

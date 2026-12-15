@@ -416,10 +416,13 @@ fn handle_request(mut req: Request, handle: &PredictorHandle, monitor: &Mutex<Mo
             TabsmithError::new(ErrorCode::ConfigInvalid, Phase::Load, "reloading is disabled on this server")
                 .next("restart with `tabsmith serve --allow-reload` to swap bundles at runtime"),
         ),
-        (_, p) => (
-            404,
-            serde_json::json!({"ok": false, "error": {"message": format!("no route {p}; use POST /predict, GET /schema, GET /health, GET /stats")}}),
-        ),
+        (_, p) => {
+            let reload = if reload_root.is_some() { ", POST /reload" } else { "" };
+            (
+                404,
+                serde_json::json!({"ok": false, "error": {"message": format!("no route {p}; use POST /predict, GET /schema, GET /health, GET /stats{reload}")}}),
+            )
+        }
     };
     let json = serde_json::to_vec(&body).unwrap_or_default();
     let header = Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).expect("static header");

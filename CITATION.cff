@@ -19,7 +19,7 @@ abstract: >-
   carries conformal prediction intervals or sets and permutation importance.
 authors:
   - name: "Tabsmith contributors"
-version: 0.5.0
+version: 0.5.1
 date-released: 2026-12-14
 license:
   - MIT

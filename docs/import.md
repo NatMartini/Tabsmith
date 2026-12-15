@@ -17,7 +17,7 @@ booster.save_model("model.txt")      # LightGBM: text
 # Tabsmith
 tabsmith import model.json --out bundles/xgb --target defect --labels ok,defect
 #   imported XGBoost 3.4.1 (binary:logistic; 300 trees, 28240 nodes, 15 features) as bundle b-… at bundles/xgb
-#   outputs: the library's margins, bit for bit, for every input (inputs are rounded to f32 as it rounds them)
+#   outputs: the library's margins, bit for bit, for every input it accepts (inputs are rounded to f32 as it rounds them)
 #   missing values: refused in humidity, voltage_drop (their splits send one both ways); accepted in the other 13 fields
 #   self-check: passed (5 examples)
 tabsmith predict --bundle bundles/xgb --input rows.csv
@@ -77,7 +77,7 @@ classes than it has trees. A file that is not one of the two formats is `E_IMPOR
 
 **XGBoost: bit for bit.** The bundle's raw outputs are XGBoost's margins
 (`predict(…, output_margin=True)`) as XGBoost computes them on Linux, to the last bit, for every
-input:
+input it accepts:
 
 - XGBoost sends `x < s` left, Tabsmith `x <= t`. The import stores `t` = the f32 just below
   `s`, which splits every f32 `x` the same way, and both round the inputs to f32.
@@ -98,8 +98,16 @@ f32, so the two can differ by a few units in the 8th digit.
 **LightGBM: within a bound.** LightGBM's leaves are f64; the bundle holds the nearest f32. The
 import computes a bound on |the bundle's raw output − LightGBM's raw score| (the leaves' rounding,
 the sums', the output's) and reports it; on 300 trees it was about 2e-5, and the measured
-difference about 7e-7. Thresholds are rounded down to f32, which takes LightGBM's branch for
-every input that is an f32 value. LightGBM compares f64 inputs, so an input that is not an f32
+difference about 7e-7. LightGBM's reader of dense input (a NumPy array or a DataFrame, also CSC
+matrices and text files) reads an input with |x| <= 1e-35 (`kZeroThreshold`) as 0 before it
+compares; a threshold inside that band is moved past it the way that reading splits the band,
+and every threshold is then rounded down to f32. That takes the branch LightGBM's dense
+prediction takes for every input that is an f32 value. LightGBM's CSR and Arrow readers compare
+raw values, so for those inputs one with 0 < |x| <= 1e-35 at a threshold inside the band can
+take the other branch. (Before 0.5.1 the band was missed: at a split at
+-1.0000000180025095e-35, the one input -1e-35 went left where LightGBM's dense prediction sends
+it right. Re-import a model that has a threshold t with -1.0000000180025095e-35 <= t <
+1.0000000180025095e-35, that is [-kZeroThreshold, kZeroThreshold).) LightGBM compares f64 inputs, so an input that is not an f32
 value can take the other branch where it lies closer to a threshold than f32 resolves: 31 to 91
 of 90,000 rows in [reports/import](../reports/import/2026-11-06-windows-x86_64/).
 
@@ -135,8 +143,8 @@ split, and the choices differ. Fields that had none usually accept them.
   means and spreads, but reports no drift, and its note says why.
 - No `conformal.json` or `importance.json`: there is no validation split to compute them on, so
   predictions carry no interval or prediction set.
-- `min_runtime_version` is the version that wrote it: older runtimes do not know `sum` and
-  `missing`, and refuse the bundle rather than predict differently.
+- `min_runtime_version` is 0.5.0, the first runtime that knows `sum` and `missing`, whichever
+  version imported the bundle: older runtimes refuse it rather than predict differently.
 - `examples/`: five records built from the trees' thresholds, with the outputs Tabsmith computed.
 
 ## Check it on your own data
@@ -168,12 +176,12 @@ equal `booster.predict(…, output_margin=True)` bit for bit;
 
 **能导入的模型。** XGBoost：`gbtree`；目标函数 `binary:logistic`、`binary:logitraw`、`multi:softprob`、`multi:softmax`，以及输出就是 margin 的回归（`reg:squarederror`、`reg:absoluteerror`、`reg:pseudohubererror`、单分位数的 `reg:quantileerror`、`reg:squaredlogerror`）。LightGBM：梯度提升树；目标函数 `binary`（`sigmoid:1`）、`multiclass`、`regression`、`regression_l1`、`huber`、`fair`、`quantile`、`mape`。特征必须是数值。以下情况会被拒绝并说明原因（`E_IMPORT_UNSUPPORTED`）：类别切分和类别特征；输出经过其他链接函数（如 `reg:logistic`、泊松、伽马、tweedie、`cross_entropy`、`multiclassova`、`reg_sqrt`）；`binary:hinge` 和排序；XGBoost 的 `dart`、`gblinear`、随机森林、向量叶子和多目标模型；LightGBM 的线性树和不等于 1 的 `sigmoid`；只有两个类别的多分类模型（请按二分类训练）；声明超过 1,048,576 个特征、或类别数超过树数的模型。不是这两种格式的文件报 `E_IMPORT_INVALID`。
 
-**有多接近。** XGBoost 逐位一致：模型包的原始输出就是 Linux 上的 XGBoost 算出的 margin（`predict(…, output_margin=True)`），对每个输入都精确到最后一位。XGBoost 把 `x < s` 送往左边，Tabsmith 是 `x <= t`，导入把 `t` 存为紧挨 `s` 下方的 f32，对每个 f32 输入切分结果相同，而两者都先把输入舍入到 f32。阈值和叶子从十进制文本直接解析成 f32。叶子按 XGBoost 的树序在 f32 中相加，起点是舍入到 f32 的起始值；模型配置写明这一点（`"sum": "f32"`）。二分类模型的起点是 `-logf(1/p - 1)`，不同 C 库对 `logf` 舍入不同（glibc 和 Windows CRT 在 501,924 个 f32 输入上不同），所以 Windows 上的 XGBoost（或者换用其他 C 库时；macOS 没有测过）可能让这类模型从和 Linux 上差一个 ulp 的起点开始。导入自带移植自 Arm 代码的 glibc `logf`，它在每个正 f32 上都等于 glibc：在任何平台上都得到 XGBoost 在 Linux 上的起点。概率（sigmoid、softmax）由这个 margin 在 f64 中算出，XGBoost 在 f32 中算，两者可能在第 8 位有效数字上差几个单位。LightGBM 的叶子是 f64，模型包存最接近的 f32；导入为每个模型算出模型包原始输出与 LightGBM 原始得分之差的上界并报告（300 棵树时约 2e-5，实测约 7e-7）。阈值向下舍入到 f32，对每个本身是 f32 值的输入都走 LightGBM 的分支；LightGBM 用 f64 比较输入，所以不是 f32 值的输入在离阈值比 f32 精度还近时可能走另一边（报告中 9 万行里有 31 到 91 行）。
+**有多接近。** XGBoost 逐位一致：模型包的原始输出就是 Linux 上的 XGBoost 算出的 margin（`predict(…, output_margin=True)`），对它接受的每个输入都精确到最后一位。XGBoost 把 `x < s` 送往左边，Tabsmith 是 `x <= t`，导入把 `t` 存为紧挨 `s` 下方的 f32，对每个 f32 输入切分结果相同，而两者都先把输入舍入到 f32。阈值和叶子从十进制文本直接解析成 f32。叶子按 XGBoost 的树序在 f32 中相加，起点是舍入到 f32 的起始值；模型配置写明这一点（`"sum": "f32"`）。二分类模型的起点是 `-logf(1/p - 1)`，不同 C 库对 `logf` 舍入不同（glibc 和 Windows CRT 在 501,924 个 f32 输入上不同），所以 Windows 上的 XGBoost（或者换用其他 C 库时；macOS 没有测过）可能让这类模型从和 Linux 上差一个 ulp 的起点开始。导入自带移植自 Arm 代码的 glibc `logf`，它在每个正 f32 上都等于 glibc：在任何平台上都得到 XGBoost 在 Linux 上的起点。概率（sigmoid、softmax）由这个 margin 在 f64 中算出，XGBoost 在 f32 中算，两者可能在第 8 位有效数字上差几个单位。LightGBM 的叶子是 f64，模型包存最接近的 f32；导入为每个模型算出模型包原始输出与 LightGBM 原始得分之差的上界并报告（300 棵树时约 2e-5，实测约 7e-7）。LightGBM 读取稠密输入（NumPy 数组或 DataFrame，以及 CSC 矩阵和文本文件）时，会先把 |x| <= 1e-35（`kZeroThreshold`）的输入读成 0 再比较；落在这个区间里的阈值按这种读法移到区间之外，所有阈值再向下舍入到 f32，这样对每个本身是 f32 值的输入，都走 LightGBM 稠密预测所走的分支。LightGBM 读取 CSR 和 Arrow 输入时按原值比较，所以对这类输入，0 < |x| <= 1e-35 的值在区间内的阈值上可能走另一边（0.5.1 之前漏了这个区间：在 -1.0000000180025095e-35 处的切分上，输入 -1e-35 走了左边，而 LightGBM 的稠密预测把它送往右边；有阈值 t 满足 -1.0000000180025095e-35 <= t < 1.0000000180025095e-35，即落在 [-kZeroThreshold, kZeroThreshold) 的模型，请重新导入）；LightGBM 用 f64 比较输入，所以不是 f32 值的输入在离阈值比 f32 精度还近时可能走另一边（报告中 9 万行里有 31 到 91 行）。
 
 **输入。** 每个字段按原值使用（不做标准化），舍入到 f32。缺失值是 null、NaN，或 CSV 中的 `""`、`NA`、`null`。无穷大和超出 f32 范围的数会被拒绝（`E_INVALID_VALUE`），而 XGBoost 会把它们舍入成无穷大，LightGBM 则按原值比较。
 
 **缺失值。** 库的每个切分把缺失值送往一边：XGBoost 按该切分的 `default_left`；LightGBM 在缺失类型为 NaN 时按 `default_left`，为 None 时当作数值 0。导入为每个字段寻找一个在其所有切分上都和缺失值走同一边的值；找到就用它填补缺失值，模型包仍然精确。找不到（有的切分送往左边，有的送往右边）时，该字段拒收缺失值：`input.schema.json` 中 `nullable` 为 false，`transform.json` 中 `missing` 为 `refuse`，缺这个值的记录报 `E_INVALID_VALUE`，而不是得到和库不同的预测。训练时就有缺失值的字段通常会拒收：每个库为每个切分各选了一个方向，而这些方向并不一致。训练时没有缺失值的字段通常都接受。
 
-**模型包里记录的内容。** `evaluation.json` 和 manifest：状态为 `imported`，没有指标（Tabsmith 没有评估这个模型），附注写明库、版本、目标函数、模型文件的 SHA-256、输出有多接近，以及拒收缺失值的字段；manifest 的 `provenance.candidate` 为 `xgboost` 或 `lightgbm`，`provenance.config_hash` 是模型文件的 SHA-256。`transform.json`：每个字段一个数值特征，均值 0、标准差 1，`fitted_rows` 为 0；由于没有训练统计量，`tabsmith audit` 拒绝 `within k sd` 和 `--stability`，请改用 `in a..=b` 给出范围；`tabsmith serve` 的 `GET /stats` 统计输入、给出原始值的均值和离散度，但不报告漂移，并在附注里说明原因。没有 `conformal.json` 和 `importance.json`：没有验证集可以用来计算它们，所以预测不带区间或预测集。`min_runtime_version` 是写出它的版本：旧运行时不认识 `sum` 和 `missing`，会拒绝加载，而不是给出不同的预测。
+**模型包里记录的内容。** `evaluation.json` 和 manifest：状态为 `imported`，没有指标（Tabsmith 没有评估这个模型），附注写明库、版本、目标函数、模型文件的 SHA-256、输出有多接近，以及拒收缺失值的字段；manifest 的 `provenance.candidate` 为 `xgboost` 或 `lightgbm`，`provenance.config_hash` 是模型文件的 SHA-256。`transform.json`：每个字段一个数值特征，均值 0、标准差 1，`fitted_rows` 为 0；由于没有训练统计量，`tabsmith audit` 拒绝 `within k sd` 和 `--stability`，请改用 `in a..=b` 给出范围；`tabsmith serve` 的 `GET /stats` 统计输入、给出原始值的均值和离散度，但不报告漂移，并在附注里说明原因。没有 `conformal.json` 和 `importance.json`：没有验证集可以用来计算它们，所以预测不带区间或预测集。`min_runtime_version` 固定为 0.5.0，即第一个认识 `sum` 和 `missing` 的运行时，不随导入命令的版本变化：旧运行时不认识 `sum` 和 `missing`，会拒绝加载，而不是给出不同的预测。
 
 **用自己的数据核对。** 用 XGBoost 在 Python 里预测同一个 CSV，再用 `tabsmith predict --bundle bundles/xgb --input rows.csv --output predictions.csv`，两边的概率相差约 1e-7。在 Rust 里，`Predictor::outputs` 给出原始输出，逐位等于 `booster.predict(…, output_margin=True)`；`crates/tabsmith-workflow/tests/import.rs` 就是这样检查 `fixtures/import` 中的模型的。

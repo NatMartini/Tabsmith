@@ -120,6 +120,19 @@ fn clean(list: Vec<String>) -> Vec<String> {
     list.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
 }
 
+/// The two ways a Rust application uses a bundle, printed after it is built (by `bundle build`
+/// or `train`) or imported:
+/// compiled into the code with `tabsmith::model!` first (the README's main path), then
+/// loaded at run time. The path is written with `/`, as a Rust string literal takes it.
+fn use_from_rust(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    format!(
+        "compile it into your Rust code (cargo add tabsmith):\n  tabsmith::model!(model, \"{path}\");\n\
+or load it at run time (cargo add tabsmith --features runtime):\n  \
+let predictor = tabsmith::runtime::Predictor::load(\"{path}\", tabsmith::runtime::LoadOptions::cpu())?;"
+    )
+}
+
 pub fn dispatch(cli: Cli) -> Result<u8> {
     let json = cli.json;
     match cli.command {
@@ -664,10 +677,7 @@ pub fn dispatch(cli: Cli) -> Result<u8> {
                     if imp.fields.len() > 5 { ", …" } else { "" }
                 );
             }
-            println!(
-                "\nuse it from Rust:\n  let predictor = Predictor::load(\"{}\", LoadOptions::cpu())?;",
-                r.path
-            );
+            println!("\n{}", use_from_rust(&r.path));
             println!("check it on the target machine:\n  tabsmith bundle check {}", r.path);
             Ok(0)
         }
@@ -824,7 +834,9 @@ pub fn dispatch(cli: Cli) -> Result<u8> {
                 println!("imported {what} as bundle {} at {}", r.manifest.bundle_id, r.path);
             }
             if m.exact {
-                println!("  outputs: the library's margins, bit for bit, for every input (inputs are rounded to f32 as it rounds them)");
+                println!(
+                    "  outputs: the library's margins, bit for bit, for every input it accepts (inputs are rounded to f32 as it rounds them)"
+                );
             } else {
                 println!(
                     "  outputs: within {:.2e} of the library's raw scores for inputs that are f32 values (its f64 leaves are rounded to f32)",
@@ -845,10 +857,7 @@ pub fn dispatch(cli: Cli) -> Result<u8> {
                 if r.check.passed { "passed" } else { "FAILED" },
                 r.check.examples_checked
             );
-            println!(
-                "\nuse it from Rust:\n  let predictor = Predictor::load(\"{}\", LoadOptions::cpu())?;",
-                r.path
-            );
+            println!("\n{}", use_from_rust(&r.path));
             println!("predict a file:\n  tabsmith predict --bundle {} --input rows.csv", r.path);
             Ok(0)
         }
@@ -1167,10 +1176,9 @@ chosen on validation: {chosen} ({candidate})"
 next:"
         );
         println!("  tabsmith predict --input <new.csv> --output predictions.csv");
-        println!(
-            "  in Rust: tabsmith_runtime::Predictor::load({:?}, LoadOptions::cpu())",
-            abs.display().to_string()
-        );
+        for line in use_from_rust(&abs.display().to_string()).lines() {
+            println!("  {line}");
+        }
         println!("  tabsmith report   # HTML report of data, runs, evaluations and bundles");
     }
 }

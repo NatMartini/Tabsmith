@@ -39,7 +39,7 @@ booster.save_model("model.txt")    # LightGBM：文本格式
 ```sh
 tabsmith import model.json --out bundles/xgb --target defect --labels ok,defect
 #   imported XGBoost 3.4.1 (binary:logistic; 300 trees, 28240 nodes, 15 features) as bundle b-… at bundles/xgb
-#   outputs: the library's margins, bit for bit, for every input (inputs are rounded to f32 as it rounds them)
+#   outputs: the library's margins, bit for bit, for every input it accepts (inputs are rounded to f32 as it rounds them)
 #   missing values: refused in humidity, voltage_drop (their splits send one both ways); accepted in the other 13 fields
 #   self-check: passed (5 examples)
 cargo add tabsmith
@@ -66,13 +66,14 @@ fn main() -> Result<(), tabsmith::embedded::InputError> {
 你得到的：
 
 - **普通的 Rust 代码。** `defects` 是一个模块：有类型的 `Input`、本身就是 `const fn` 的 `predict`，树都是常量。预测不需要 `std`，也不分配内存：[examples/embedded-predict](examples/embedded-predict) 就这样（加上 `kani` 选项）编译了一个导入的 XGBoost 模型，CI 为 Cortex-M4F 微控制器和 WebAssembly 构建它，并运行它的证明。
-- **XGBoost 的 margin，逐位一致。** 对每个输入，`defects::outputs` 都给出和 Linux 上的 XGBoost 用 `predict(…, output_margin=True)` 算出的相同结果，精确到最后一位。二分类模型的起始 margin 要经过 C 库的 `logf`，而 Windows 的 C 运行时对一些输入的舍入与 glibc 不同，所以 Windows 上的 XGBoost（或者换用其他 C 库时；macOS 没有测过）可能让这类模型从差一个 ulp 的起点开始；模型包在任何平台上都保持 Linux 上的 margin（[见下文](#导入-xgboost-或-lightgbm-的模型)）。在 300 棵和 1,200 棵树的模型上，各 10 万行里模型包接受的每一行都得到了 Linux 上的 XGBoost 算出的 margin（[reports/import](reports/import/2026-11-06-windows-x86_64/)）。概率由这个 margin 在 f64 中算出，XGBoost 在 f32 中算，两者可能在第 8 位有效数字上差几个单位。
+- **XGBoost 的 margin，逐位一致。** 对它接受的每个输入，`defects::outputs` 都给出和 Linux 上的 XGBoost 用 `predict(…, output_margin=True)` 算出的相同结果，精确到最后一位。二分类模型的起始 margin 要经过 C 库的 `logf`，而 Windows 的 C 运行时对一些输入的舍入与 glibc 不同，所以 Windows 上的 XGBoost（或者换用其他 C 库时；macOS 没有测过）可能让这类模型从差一个 ulp 的起点开始；模型包在任何平台上都保持 Linux 上的 margin（[见下文](#导入-xgboost-或-lightgbm-的模型)）。在 300 棵和 1,200 棵树的模型上，各 10 万行里模型包接受的每一行都得到了 Linux 上的 XGBoost 算出的 margin（[reports/import](reports/import/2026-11-06-windows-x86_64/)）。概率由这个 margin 在 f64 中算出，XGBoost 在 f32 中算，两者可能在第 8 位有效数字上差几个单位。
 - **范围与证明。** 编译器会重放模型包里的示例，并算出 `defects::OUTPUT_BOUNDS`，即 margin 在所有可能输入上的范围；`rule(…)` 把关于一个输入区域的断言变成编译期检查（[见下文](#检查模型做了什么)）。`kani` 选项（`tabsmith::model!(defects, "bundles/xgb", kani)`）会生成证明，由 `cargo kani` 用 [Kani](https://github.com/model-checking/kani) 模型检查器检查：对每个输入，预测都不会 panic，每棵树的代码就是运行时的遍历，每棵树都不超出它在范围里的那一份。各棵树加起来仍在范围内，靠的是三条单独证明的引理和加法的顺序；加法顺序只有测试，没有证明。概率的范围没有证明（[证明覆盖了什么](docs/technical-report.md#8-limitations-and-future-work)）。
 
 它的局限：
 
-- **LightGBM 在误差界内。** 它的叶子是 f64，模型包里是 f32，所以原始得分落在导入时算出并打印的误差界内（以 300 棵树的二分类模型为例，界为 2.3e-5，实测 7e-7），前提是输入本身是 f32 值。
-- **会被拒绝并说明原因的模型：** 类别切分、`dart`、`gblinear`、随机森林、经过其他链接函数的输出（如 `reg:logistic`）、排序、二进制的 `.ubj` 格式等（[完整列表](docs/import.md#中文)）。某字段的切分有的把缺失值送往左边、有的送往右边时，该字段拒收缺失值（[原因](docs/import.md#中文)）。
+- **LightGBM 在误差界内。** 它的叶子是 f64，模型包里是 f32，所以原始得分落在导入时算出并打印的误差界内（以 300 棵树的二分类模型为例，界为 2.3e-5，实测 7e-7），前提是输入本身是 f32 值。它的单调约束不会带进模型包。
+- **会被拒绝并说明原因的模型：** 类别切分、`dart`、`gblinear`、随机森林、经过其他链接函数的输出（如 `reg:logistic`）、排序、二进制的 `.ubj` 格式等（[完整列表](docs/import.md#中文)）。某字段的切分有的把缺失值送往左边、有的送往右边时，该字段拒收缺失值（[原因](docs/import.md#中文)）。0.6 的下一步：像 XGBoost 和 LightGBM 那样，按每个切分自己的方向处理缺失值；然后是类别切分。
+- **假定 IEEE 754 运算，包括次正规数。** 编译后模型的 `self_check()` 会在设备上逐位核对模型包里的示例，但它检验的是这些示例，不是浮点单元本身：把次正规数清零的处理器可以通过检查，其他输入的预测却仍可能不同。
 - **证明的开销随模型增长。** 范围证明在任何规模下都只要几秒，但遍历证明随整个集成增长：集成共 854 个节点时，每棵树约需 7 秒、1.3 GB 内存；3,610 个节点时约需 32 秒、5.7 GB。超过 3,610 个节点的模型还没有人证明过。按实测的趋势（[reports/kani](reports/kani/2026-11-05-wsl-linux-x86_64/)），上面这个 28,240 个节点的模型，每个遍历证明约需 4 分钟、超过 40 GB 内存，300 棵树共约 20 小时。`cargo kani --harness` 能把时间分开，却分不开单个证明的内存。Kani 不能在 Windows 上运行（[技术报告](docs/technical-report.md#8-limitations-and-future-work)）。
 
 ## 安装
@@ -441,7 +442,7 @@ Machine: AMD Ryzen 9 9950X3D2 16-Core Processor, 32 logical CPUs, Linux 6.6.87.2
 | **[linfa](https://github.com/rust-ml/linfa)、[smartcore](https://github.com/smartcorelib/smartcore)** | Rust 里仿 scikit-learn 的算法集合 | 它们给你算法；Tabsmith 给你算法周围的工作流：带泄漏检查的切分、唯一的一份预处理实现、测试集台账、模型包、精确续训、conformal 区间，以及带证明的、编译成 `no_std` 代码的模型。Tabsmith 不打算提供所有算法 |
 | **[Burn](https://burn.dev)、[candle](https://github.com/huggingface/candle)** | Rust 的深度学习框架 | Tabsmith 用 Burn 训练神经网络，也可以是二者的用户。它的运行时不依赖任何一个：推理只是几百行自己的内核（tabsmith-embedded），和编译进代码的模型共用 |
 | **[PyO3](https://pyo3.rs)、ONNX 运行时** | 从 Rust 调 Python，或运行导出的模型 | 两者都把模型留在 Rust 类型系统之外。Tabsmith 的 `model!` 把模型的契约变成类型、权重变成常量，字段或类别写错编译不过，编译器还能给出输出范围并生成证明 |
-| **`xgb`、`lightgbm3`、`gbdt`、`ort`；m2cgen、emlearn、TL2cgen** | 运行在 Python 里训练的梯度提升树：在 Rust 里运行，生成 Rust 源代码（m2cgen），或者生成 C 代码在微控制器上运行（emlearn、TL2cgen、m2cgen） | Tabsmith 是又一种做法，不是唯一的做法。它把这些放在一起：XGBoost 的 margin 逐位一致、不分配内存的 `no_std` Rust、编译器算出的输出范围，以及 Kani 证明。和这些工具的实测对比目前还没有 |
+| **`xgb`、`lightgbm3`、`gbdt`、`ort`；m2cgen、TL2cgen；emlearn** | 运行在 Python 里训练的梯度提升树：在 Rust 里运行，生成 Rust 源代码（m2cgen），或者生成 C 代码在微控制器上运行（TL2cgen、m2cgen）。emlearn 生成的 C 代码针对 scikit-learn 自己的决策树和森林，不针对 XGBoost 或 LightGBM 模型 | Tabsmith 是又一种做法，不是唯一的做法。它把这些放在一起：XGBoost 的 margin 逐位一致、不分配内存的 `no_std` Rust、编译器算出的输出范围，以及 Kani 证明。和这些工具的实测对比目前还没有 |
 
 ## 工作原理
 
@@ -464,7 +465,7 @@ GPU 训练需要单独构建（`cargo install tabsmith-cli --features gpu`）；
 
 ## 状态
 
-Tabsmith 0.5 还很年轻。已经可靠且有测试覆盖的部分（318 个自动测试和 17 个文档测试，其中包括驱动真实二进制的进程级测试和性质测试）：
+Tabsmith 0.5 还很年轻。已经可靠且有测试覆盖的部分（322 个自动测试和 17 个文档测试，其中包括驱动真实二进制的进程级测试和性质测试）：
 上面三种任务的工作流、精确续训、模型包与运行时、编译进代码的模型（并用 [Kani 证明](reports/kani/)其预测不会 panic、编译后的每棵树就是运行时的树且不超出它在范围里的那一份）、输入区域上的规则（在三个公开数据集上[证明或反驳](reports/rules/2026-11-06-windows-x86_64/)）、从 XGBoost 和 LightGBM 导入的模型（与两个库自己的输出[逐行对照](reports/import/2026-11-06-windows-x86_64/)），以及与 scikit-learn 的参考对照。实测证据：[验收报告](reports/implementation-acceptance.md)（在 0.4 版上完成）覆盖二分类工作流、精确续训、模型包和参考对照；
 [三个公开数据集](reports/datasets/2026-10-31-windows-x86_64/)覆盖三种任务；[推理报告](reports/inference/2026-10-31-windows-x86_64/)覆盖编译进代码的模型。三条 GPU 路径已[认证](reports/gpu/)，模型包加载器经过 530 万次输入的[模糊测试](reports/fuzz/)，没有崩溃。
 树模型在 [100 万行](reports/training/2026-11-01-wsl-linux-x86_64/#a-million-rows)上端到端训练 15 秒，其中提升轮次只占 1.2 秒，并且在 [Windows 和 Linux 上得到同一个模型](reports/training/2026-11-01-wsl-linux-x86_64/#windows)。
