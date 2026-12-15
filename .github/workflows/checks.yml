@@ -1,0 +1,72 @@
+name: Extra checks
+
+# Checks kept out of ci.yml, whose badge the README shows: exhaustive tests over all 2^32
+# f32 values, and the test suite on Linux arm64, a platform the release ships binaries for
+# but ci.yml does not test. They run by hand and every week; once they have run green for a
+# while, they can move into ci.yml.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+# Every action is pinned to a commit, with the version it is as a comment, as in ci.yml.
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  exhaustive:
+    name: exhaustive f32 checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install Rust (stable)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version --verbose
+
+      # PROBABILITY_BOUNDS and every rule about a probability rest on it: the logistic
+      # function never decreases from one f32 logit to the next. The second test is its
+      # must-fail twin (a mutant that falls once in about a million must be caught).
+      - name: The logistic function never falls between consecutive f32 logits
+        run: cargo test --release --locked -p tabsmith-embedded --lib -- --ignored sigmoid
+
+  arm64:
+    name: test (ubuntu-24.04-arm)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # The arm64 images have not always shipped rustup (as in release.yml).
+      - name: Install Rust (stable)
+        shell: bash
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version --verbose
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+
+      - name: Test the workspace
+        run: cargo test --workspace --locked
